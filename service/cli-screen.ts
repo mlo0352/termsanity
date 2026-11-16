@@ -1,0 +1,85 @@
+import { Terminal } from "@xterm/headless";
+import type { CliStatus } from "../src/types";
+
+export function promptState(
+  screen: Terminal,
+  provider: string,
+  customPattern?: string,
+): Pick<CliStatus, "state" | "detail"> {
+  const b = screen.buffer.active;
+  const lines = Array.from(
+    { length: screen.rows },
+    (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) || "",
+  );
+  let last = lines.length - 1;
+  while (last >= 0 && !lines[last].trim()) last--;
+  const tail = lines.slice(Math.max(0, last - 14), last + 1).join("\n");
+  if (
+    /esc to (?:interrupt|stop)|esc.{0,4}interrupt|working[.…]|thinking[.…]|running.{0,30}(?:esc|interrupt)|press.{0,10}esc.{0,10}stop/i.test(
+      tail,
+    )
+  )
+    return { state: "busy", detail: "The agent is working" };
+  for (let y = last; y >= Math.max(0, last - 12); y--) {
+    const line = b.getLine(b.viewportY + y);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    let prefix = text.match(/^\s*[›❯>]\s*/);
+    if (provider === "generic" && customPattern) {
+      try {
+        prefix = text.match(new RegExp(customPattern));
+        if (prefix && prefix.index !== 0) prefix = null;
+      } catch {
+        return {
+          state: "unknown",
+          detail: "The configured ready prompt pattern is invalid",
+        };
+      }
+    }
+    if (!prefix) continue;
+    // Old prompts and quoted transcript text are not the live input field.
+    if (b.cursorY !== y) continue;
+    const start = prefix[0].length;
+    let content = "";
+    for (let x = start; x < line.length; x++) {
+      const c = line.getCell(x);
+      if (c && !c.isDim()) content += c.getChars();
+    }
+    const placeholder =
+      /^(?:Ask Codex|Ask Claude|Try ["“]|What (?:would|can)|Describe |Explain this|Summarize |Write tests|Find and fix|Implement |Improve |Run \/|Type a message)/i.test(
+        text.slice(start),
+      );
+    const atStart = b.cursorY === y && b.cursorX <= start;
+    const empty =
+      !text.slice(start).trim() || !content.trim() || (placeholder && atStart);
+    if (!empty)
+      return { state: "draft", detail: "A prompt is already being edited" };
+    if (!screen.modes.bracketedPasteMode)
+      return {
+        state: "unknown",
+        detail: "Waiting for the CLI to enable bracketed paste",
+      };
+    return { state: "ready", detail: "Waiting for a prompt" };
+  }
+  if (
+    /trust this folder|trust (?:the|this) (?:directory|workspace)|do you (?:want|allow)|would you like to|allow this|approve|approval required|permission required|enter (?:to )?(?:confirm|continue)|esc (?:to )?(?:cancel|back)|sign in|log in|login required|select (?:a |your )?(?:model|account)|enter.{0,12}api.key/i.test(
+      tail,
+    )
+  )
+    return {
+      state: "attention",
+      detail: "The agent needs a choice or approval",
+    };
+  return { state: "unknown", detail: "Waiting for the agent prompt" };
+}
+
+export function normalizePrompt(text: string) {
+  const value = text.replace(/\r\n?/g, "\n");
+  if (!value.trim() || value.length > 48000)
+    throw new Error("Prompt must contain between 1 and 48000 characters");
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(value))
+    throw new Error("Prompt contains terminal control characters");
+  return value;
+}
+export const isTerminalResponse = (data: string) =>
+  /^(?:\x1b\[(?:\??[\d;:]*[cRn]|[\d;]*t|[IO]))+$/u.test(data);

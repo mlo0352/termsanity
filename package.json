@@ -1,0 +1,50 @@
+{
+  "name": "termsanity",
+  "version": "0.1.5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:ui": "vite --host 127.0.0.1",
+    "build": "npm run icons && tsc --noEmit && vite build && node scripts/build-service.mjs",
+    "icons": "tauri icon app-icon.svg",
+    "desktop": "tauri dev",
+    "dist": "tauri build",
+    "service": "node runtime/service.cjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "playwright test",
+    "check": "tsc --noEmit && node scripts/check-version.mjs",
+    "format": "prettier --write src service scripts tests *.json *.ts",
+    "test:native": "node tests/native-smoke.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.10.1",
+    "@tauri-apps/plugin-dialog": "^2.6.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/headless": "^6.0.0",
+    "@xterm/xterm": "^6.0.0",
+    "@xyflow/react": "^12.12.1",
+    "lucide-react": "^0.577.0",
+    "node-pty": "^1.1.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "ws": "^8.19.0",
+    "yaml": "^2.8.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "@tauri-apps/cli": "^2.12.4",
+    "@types/node": "^22.19.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "esbuild": "^0.25.12",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.1"
+  }
+}

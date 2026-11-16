@@ -1,0 +1,303 @@
+import { spawn } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve, join, dirname } from "node:path";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { randomUUID } from "node:crypto";
+import { stripVTControlCharacters } from "node:util";
+const binary = resolve(
+  process.argv[2] || "src-tauri/target/release/termsanity.exe",
+);
+const dir = resolve(".test-data", "native-" + randomUUID());
+await mkdir(dir, { recursive: true });
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 30000) {
+  let last;
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (e) {
+      last = e;
+    }
+    await pause(150);
+  }
+  throw last || new Error("Native test timed out");
+}
+let app, browser, creds;
+async function launch() {
+  app = spawn(binary, [], {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      TERMSANITY_DATA: dir,
+      TERMSANITY_ROOT: process.cwd(),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9224",
+    },
+    stdio: "ignore",
+  });
+  await until(async () => {
+    const r = await fetch("http://127.0.0.1:9224/json/version");
+    return r.ok;
+  });
+  browser = await chromium.connectOverCDP("http://127.0.0.1:9224");
+  return until(() =>
+    browser
+      .contexts()[0]
+      ?.pages()
+      .find((p) => p.url().includes("tauri.localhost")),
+  );
+}
+async function rpc(method, params = {}) {
+  creds = JSON.parse(await readFile(join(dir, "service.json"), "utf8"));
+  const r = await fetch(`http://127.0.0.1:${creds.port}/rpc`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${creds.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ method, params }),
+  });
+  const b = await r.json();
+  if (!r.ok) throw new Error(b.error);
+  return b.result;
+}
+try {
+  let page = await launch();
+  await page
+    .locator('[data-testid="service-connection"][data-connected="true"]')
+    .waitFor({ state: "attached", timeout: 30000 });
+  assert.equal(await page.getByTestId("pane-group").count(), 1);
+  assert.equal(
+    await page
+      .locator(".brand-mark")
+      .evaluate((img) => img.complete && img.naturalWidth === 256),
+    true,
+  );
+  assert.ok(
+    !/LOCAL WORKSPACE|Service connected/.test(
+      await page.locator(".titlebar").innerText(),
+    ),
+  );
+  assert.equal((await rpc("snapshot")).agents.length, 0);
+  const terminals = page.getByTestId("pane-group").filter({
+    has: page.locator(".pane-name").getByText("Terminal", { exact: true }),
+  });
+  await terminals
+    .getByRole("button", { name: "Start terminal", exact: true })
+    .click();
+  const session = await until(async () =>
+    (await rpc("snapshot")).sessions.find(
+      (s) => !s.agentId && s.state === "running",
+    ),
+  );
+  let servicePid = creds.pid;
+  assert.ok(
+    (await page.locator(".statusbar").innerText()).includes(
+      "1 running terminal",
+    ),
+  );
+  assert.ok(
+    !/LOCAL|agents|ConPTY/.test(await page.locator(".statusbar").innerText()),
+  );
+  const input = terminals.locator(".xterm-helper-textarea");
+  await input.focus();
+  await page.keyboard.type("[Console]::WriteLine('NATIVE-UI-VERIFIED')");
+  await page.keyboard.press("Enter");
+  await until(async () =>
+    stripVTControlCharacters(
+      (await rpc("session.output", { id: session.id })).data,
+    )
+      .split(/\r?\n/)
+      .includes("NATIVE-UI-VERIFIED"),
+  );
+  await page.getByRole("button", { name: "Layout", exact: true }).click();
+  await page.screenshot({
+    path: "test-results/native-layout-menu.png",
+    scale: "css",
+  });
+  await page.getByRole("button", { name: "Main + stack", exact: true }).click();
+  assert.equal(await page.getByTestId("pane-group").count(), 3);
+  await page.getByRole("button", { name: "Layout", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Layout name" })
+    .fill("Native saved arrangement");
+  await page.getByRole("button", { name: "Save layout", exact: true }).click();
+  await page
+    .locator(".saved-layout-list")
+    .getByText("Native saved arrangement", { exact: true })
+    .waitFor();
+  await page.getByRole("spinbutton", { name: "Grid rows" }).fill("2");
+  await page.getByRole("spinbutton", { name: "Grid columns" }).fill("3");
+  await page.getByRole("button", { name: "Apply grid", exact: true }).click();
+  assert.equal(await page.getByTestId("pane-group").count(), 6);
+  await page
+    .getByRole("button", { name: "Split pane top and bottom", exact: true })
+    .last()
+    .click();
+  assert.equal(await page.getByTestId("pane-group").count(), 7);
+  await terminals
+    .getByRole("button", { name: "Pane menu", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Open pane in a window" }).click();
+  const extra = await until(() =>
+    browser
+      .contexts()[0]
+      .pages()
+      .find((p) => p.url().includes("pane=")),
+  );
+  await extra
+    .locator('[data-testid="service-connection"][data-connected="true"]')
+    .waitFor({ state: "attached", timeout: 30000 });
+  assert.equal(await extra.getByTestId("pane-group").count(), 1);
+  await extra
+    .getByRole("button", { name: "Close window", exact: true })
+    .click();
+  process.kill(servicePid);
+  await until(async () => {
+    const s = await rpc("snapshot");
+    return s.service.pid !== servicePid;
+  });
+  servicePid = creds.pid;
+  await page
+    .locator('[data-testid="service-connection"][data-connected="true"]')
+    .waitFor({ state: "attached", timeout: 30000 });
+  await input.focus();
+  await page.keyboard.type("[Console]::WriteLine('INPUT-AFTER-RECONNECT')");
+  await page.keyboard.press("Enter");
+  await until(async () =>
+    stripVTControlCharacters(
+      (await rpc("session.output", { id: session.id })).data,
+    )
+      .split(/\r?\n/)
+      .includes("INPUT-AFTER-RECONNECT"),
+  );
+  await page.screenshot({
+    path: "test-results/native-workspace.png",
+    scale: "css",
+  });
+  app.kill();
+  await browser.close().catch(() => {});
+  await pause(1200);
+  const survivor = (await rpc("snapshot")).sessions.find(
+    (s) => s.id === session.id,
+  );
+  assert.equal(survivor.pid, session.pid);
+  assert.equal(survivor.state, "running");
+  assert.equal(creds.pid, servicePid);
+  // A new UI must replace an older controller without ending detached terminals.
+  const previousDiscovery = JSON.parse(
+    await readFile(join(dir, "service.json"), "utf8"),
+  );
+  await writeFile(
+    join(dir, "service.json"),
+    JSON.stringify({ ...previousDiscovery, version: "0.1.3" }),
+  );
+  page = await launch();
+  await page
+    .locator('[data-testid="service-connection"][data-connected="true"]')
+    .waitFor({ state: "attached", timeout: 30000 });
+  assert.equal(await page.getByTestId("pane-group").count(), 7);
+  await page.getByRole("button", { name: "Layout", exact: true }).click();
+  await page
+    .locator(".saved-layout-list>div")
+    .filter({ hasText: "Native saved arrangement" })
+    .getByRole("button", { name: "Restore", exact: true })
+    .click();
+  assert.equal(await page.getByTestId("pane-group").count(), 3);
+  assert.equal(
+    (await rpc("snapshot")).sessions.find((s) => s.id === session.id).pid,
+    session.pid,
+  );
+  assert.notEqual(creds.pid, servicePid);
+  assert.equal(
+    JSON.parse(await readFile(join(dir, "service.json"), "utf8")).version,
+    "0.1.5",
+  );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("checkbox", {
+      name: "Automatic CLI delivery by default",
+      exact: true,
+    })
+    .check();
+  await until(
+    async () =>
+      (await rpc("snapshot")).projects[0].cliAutomationDefault === true,
+  );
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page
+    .getByRole("button", { name: "New nested tab", exact: true })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "AI agent", exact: true }).click();
+  assert.equal(
+    await dialog
+      .getByRole("checkbox", { name: "Automatic CLI delivery", exact: false })
+      .isChecked(),
+    true,
+  );
+  await dialog
+    .getByLabel("Tab name", { exact: true })
+    .fill("Native receiving agent");
+  await dialog.getByLabel("Provider", { exact: true }).selectOption("generic");
+  await dialog
+    .getByLabel("Executable path", { exact: true })
+    .fill(join(dirname(binary), "runtime", "node.exe"));
+  await dialog
+    .getByLabel("Arguments (JSON array)", { exact: true })
+    .fill(
+      JSON.stringify([
+        resolve("tests/fixtures/interactive-agent.cjs"),
+        join(dir, "native-submissions.jsonl"),
+        "700",
+      ]),
+    );
+  await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
+  const cli = await until(async () =>
+    (await rpc("snapshot")).sessions.find(
+      (s) => s.title === "Native receiving agent" && s.cli?.state === "ready",
+    ),
+  );
+  await page
+    .getByRole("textbox", { name: "Message to agent", exact: true })
+    .fill("Native CLI delivery works");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await until(async () =>
+    (await page.locator(".delivery-list>summary").innerText()).includes(
+      "Answered",
+    ),
+  );
+  await page
+    .getByRole("switch", { name: "Automatic CLI delivery", exact: true })
+    .click();
+  await until(
+    async () =>
+      (await rpc("snapshot")).agents.find((a) => a.id === cli.agentId).mode ===
+      "human_takeover",
+  );
+  assert.equal(
+    (await rpc("snapshot")).sessions.find((s) => s.id === cli.id).pid,
+    cli.pid,
+  );
+  await page.locator(".delivery-list>summary").click();
+  await page.getByText("Agent response", { exact: true }).click();
+  await page.screenshot({
+    path: "test-results/native-cli-modes.png",
+    scale: "css",
+  });
+  console.log(
+    "PASS: packaged Tauri/WebView2 boots its bundled runtime, delivers CLI messages, preserves per-instance modes and project defaults, accepts ConPTY input, and survives controller/UI recovery with identical terminal PIDs.",
+  );
+} finally {
+  if (app?.exitCode === null) app.kill();
+  await browser?.close().catch(() => {});
+  try {
+    const s = await rpc("snapshot");
+    for (const session of s.sessions)
+      await rpc("session.stop", { id: session.id });
+    await rpc("service.shutdown");
+  } catch {}
+}

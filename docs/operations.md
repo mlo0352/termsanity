@@ -1,0 +1,50 @@
+# Recovery and local operations
+
+The UI, supervisor/controller, and terminal hosts have separate lifetimes. Closing every TermSanity window deliberately leaves its background processes running. Stop specific terminals with the square button. Service crash backoff stops after five controller failures within a minute; inspect `controller.log` before restarting the app. Terminal hosts that were healthy continue independently.
+
+When an updated native app finds an older background controller, it asks that controller to shut down cleanly and launches the matching bundled service. Detached terminal hosts keep their process IDs and are reattached.
+
+## Data
+
+`%LOCALAPPDATA%\TermSanity` contains:
+
+- `workspace.sqlite`, plus SQLite's `-wal` and `-shm` companions while open.
+- `service.json`: loopback discovery and the UI's local authentication credential. Treat this file as private. Credentials rotate whenever the controller restarts.
+- `supervisor.json`, `supervisor.lock`, and `controller.lock`: process ownership records. Stale locks are reclaimed only when their PID is no longer alive.
+- `hosts/<terminal-id>.json`: independent host discovery, credentials, process IDs, and launch metadata.
+- `hosts/<terminal-id>.output.json`: atomic, bounded replay data.
+- `hosts/<terminal-id>.deliveries.json`: delivery receipts. Acknowledged history is compacted; unacknowledged results are retained for reconciliation.
+- Per-instance hook/MCP configuration beside managed CLI host records. Treat these records and tokens as private.
+- `controller.log`, `supervisor.log`, and per-host diagnostic logs.
+
+Keep the directory within the signed-in user's private profile. The app is single-user local software; it does not secure against malicious software already running as that same user. The database holds tasks, planning excerpts, notes, local paths, native provider session identifiers, and safe event fields. A backup can therefore contain personal or sensitive project context.
+
+## Back up and restore
+
+Settings → Back up database uses SQLite's online backup API, so the resulting `backup-<date>.sqlite` is consistent while terminals continue running. Copy that file to another disk if protection from disk failure is needed. A database-only backup does not include provider credentials, project working files, or terminal output replay. Back those up independently.
+
+For a manual restore, close the UI and stop the controller/supervisor processes belonging to this data directory. Keep a copy of the entire original directory. Replace `workspace.sqlite` with the desired consistent backup, and move any obsolete `workspace.sqlite-wal` / `workspace.sqlite-shm` companions out of that directory while no controller has it open. Reopen TermSanity and review recovered sessions and interrupted tasks. Do not overwrite an open database or its WAL.
+
+## Terminal input
+
+The controller grants one UI WebSocket ownership of a terminal's input. A second window can observe it but cannot type while the first owns it. Use **Take input here** to transfer ownership deliberately; this is recorded in the event log. Switching tabs releases ownership; closing a UI connection releases all of its claims. Managed CLI instances have an **Auto-deliver** switch. When enabled, the host verifies that the actual CLI is at its empty input prompt, pastes a queued prompt with bracketed paste, and submits Enter. This path never targets a regular shell. Switching off holds new deliveries and returns manual input without restarting or interrupting the CLI. A visible draft, approval menu, login screen, or unrecognized prompt holds the queue. The project default applies to newly created instances only.
+
+For App Server instances, takeover or pause requests a turn interruption. CLI takeover keeps the turn running. Each CLI host persists delivery receipts before pasting and before submitting, and captures Codex/Claude completion hooks independently of the controller. A controller restart reconciles receipts from surviving CLI hosts. Host loss or an ambiguous submission produces **Needs review**; **Retry after reviewing terminal** creates a new explicit attempt. App Server work still becomes interrupted on controller loss and requires deliberate retry.
+
+## Pending input recovery
+
+The controller commits logical CLI draft changes and native Tab/Enter prompt copies to SQLite before forwarding input to ConPTY. This also works for Codex detected inside an ordinary shell. It saves text rather than raw keystrokes and does not capture provider approval/login answers. Message composers retain a local recovery copy immediately and sync a durable draft to the service. Their stable submission ID prevents a lost acknowledgement from creating a second message.
+
+Input recovery below a CLI shows current drafts and saved copies. **Restore draft** requires an idle recognized CLI with an empty editor and pastes without Enter. After host loss, saved drafts and pending copies become Needs review. Check provider history before resending: the process may have accepted a prompt before its acknowledgement was recorded. Complex history/editor operations can produce a review copy rather than an exact editor snapshot. Text input is limited to 48,000 characters; image attachments and external-editor buffers are not backed up by this path. Input that disappeared before this protection was enabled cannot be reconstructed unless another existing log or provider store retained it.
+
+## Native provider behavior
+
+Codex App Server uses initialize / initialized, thread start or resume, turn start and interrupt, structured command and message events, and command/file approval requests. Its native thread ID is durable. Unsupported server-initiated interactive requests are rejected with a clear protocol error; use the full CLI for interfaces that this MVP does not implement. No private reasoning is captured.
+
+Codex and Claude CLI tabs run the CLI directly in ConPTY, without falling back into a shell when it exits. The saved CLI launch arguments determine approval and sandbox policies. Codex defaults to `--no-daemon --ask-for-approval never --sandbox danger-full-access`; launch options can override them. Login and folder trust are still handled by the provider. Per-launch completion hooks and scoped MCP settings are supplied without editing global provider configuration. Native session IDs come from provider hooks. The new-agent dialog accepts CLI arguments such as a native resume command. Switching delivery modes preserves the same process and session. Provider usage and cost are unknown unless exposed through a supported adapter; the app does not invent metrics.
+
+## Validation scope
+
+Automated recovery tests kill real processes on Windows. The test for loss of OS processes terminates the independent hosts and controller; it is a simulation, not a physical reboot or hard poweroff. Those destructive hardware/OS scenarios, multi-monitor removal, WSL/SSH session behavior, remain manual acceptance work. Actual Codex CLI turns and a scoped MCP read have passed; live Claude execution is unverified on this machine.
+
+The native smoke test drives the actual release executable through WebView2's temporary local debugging endpoint. It starts the bundled Node runtime and ConPTY binding, types into PowerShell, kills the native UI, reopens it, and checks that the service and shell retain identical process IDs. Remote debugging is enabled only by the test environment, not by the app or installer.
