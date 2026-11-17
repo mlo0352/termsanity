@@ -565,14 +565,6 @@ main {
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.save-state {
-  font-size: 9px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: #788675;
-  margin-right: 10px;
-}
 .compact-button {
   font-size: 10px;
   padding: 4px 8px;
@@ -2218,9 +2210,6 @@ input[type="checkbox"] {
   .layout-hint {
     display: none;
   }
-  .save-state {
-    display: none;
-  }
   .pane-foot .spacer + span {
     display: none;
   }
@@ -3708,4 +3697,33 @@ input[type="checkbox"] {
 [data-theme="light"] .cwd-hint button {
   border-color: #c2d6bb;
   color: #2f6b3d;
+}
+
+/* Right-click menus for tabs and projects (fixed to the pointer). */
+.dropdown.context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 210px;
+  max-height: 72vh;
+  overflow-y: auto;
+}
+.menu-confirm {
+  padding: 8px;
+  border-top: 1px solid #2c343c;
+}
+.menu-confirm p {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #b4bfcb;
+}
+.menu-confirm div {
+  display: flex;
+  gap: 6px;
+}
+[data-theme="light"] .menu-confirm {
+  border-top-color: #d6dde4;
+}
+[data-theme="light"] .menu-confirm p {
+  color: #4a5560;
 }

@@ -17,6 +17,10 @@ export type Settings = {
     email: string;
     phone: string;
   };
+  terminal: {
+    // Terminal font size in points. Shared by every pane in the workspace.
+    fontSize: number;
+  };
   retention: {
     // 0 keeps history forever.
     days: number;
@@ -44,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
     email: "",
     phone: "",
   },
+  terminal: { fontSize: 12.5 },
   retention: { days: 0, chatDays: 0 },
   chatIndex: { enabled: true, sources: {} },
   privacy: { requirePassword: false },

@@ -7,6 +7,7 @@ import {
   closeSync,
   readdirSync,
   mkdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { open as openFile } from "node:fs/promises";
@@ -34,6 +35,7 @@ import { normalizePrompt, isTerminalResponse } from "./cli-screen";
 import { CliMonitor, recoverLostInput } from "./cli-monitor";
 import { CODEX_DEFAULT_ARGS } from "../src/cli-defaults";
 import { VERSION } from "./version";
+import { readLogTail, serviceLogPath } from "./diagnostics";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { Vault } from "./vault";
 import {
@@ -104,6 +106,7 @@ export async function runCoordinator(dir: string) {
   const secret = token();
   const startedAt = new Date().toISOString();
   const clients = new Set<WebSocket>();
+  const uiWindows=new Map<string,{id:string;pid:number;handle:number;paneId?:string;at:number}>();
   const subscriptions = new Map<WebSocket, Set<string>>();
   const owners = new Map<string, WebSocket>();
   const hosts = new Map<string, WebSocket>();
@@ -622,6 +625,27 @@ export async function runCoordinator(dir: string) {
     switch (method) {
       case "snapshot":
         return snapshot();
+      case 'ui.register':{
+        const v=z.object({id:z.string().max(100),pid:z.number().int().positive(),handle:z.number().int().nonnegative(),paneId:key.optional()}).parse(p);
+        uiWindows.set(v.id,{...v,at:Date.now()});return true;
+      }
+      case 'ui.focus':{
+        const v=z.object({nativeId:z.string().min(1).max(160),provider:z.enum(['codex','claude','opencode','freebuff']),includeStopped:z.boolean().optional()}).parse(p);
+        const agent=store.all<Agent>('agent').find(a=>a.provider===v.provider&&(a.nativeSessionId===v.nativeId||store.get<Session>('session',a.terminalId).cliArgs?.includes(v.nativeId)));
+        const session=agent?store.get<Session>('session',agent.terminalId):undefined;
+        if(!session)return {found:false};
+        if(session.state!=='running'&&agent?.adapter!=='app-server'&&!v.includeStopped)return {found:false};
+        const project=store.get<Project>('project',session.projectId);
+        let target:{groupId:string;tabId:string}|undefined;
+        const visit=(node:any)=>{if(node.type==='group'){const tab=node.tabs.find((t:any)=>t.subjectId===session.id);if(tab){node.active=tab.id;target={groupId:node.id,tabId:tab.id};}}else node.children.forEach(visit);};
+        visit(project.layout);if(!target)return {found:false};
+        const windows=[...uiWindows.values()].filter(w=>Date.now()-w.at<30000);
+        const window=windows.find(w=>w.paneId===target!.groupId)||windows.find(w=>w.id==='main');
+        if(!window)return {found:false,detail:'Open the updated TermSanity desktop window first'};
+        project.revision++;store.put('project',project);changed();
+        broadcast({type:'ui.focus',windowId:window.id,projectId:project.id,...target});
+        return {found:true,projectId:project.id,sessionId:session.id,sessionState:session.state,adapter:agent?.adapter,...target,handle:window.handle,pid:window.pid};
+      }
       case "project.create": {
         const v = z
           .object({ name: z.string().min(1).max(80), root: str })
@@ -654,6 +678,59 @@ export async function runCoordinator(dir: string) {
         store.put("project", obj);
         changed();
         return obj;
+      }
+      case "project.duplicate": {
+        const v = z
+          .object({
+            id: key,
+            name: z.string().trim().min(1).max(80).optional(),
+          })
+          .parse(p);
+        const source = store.get<Project>("project", v.id);
+        const copy = store.transaction(() => {
+          const created = makeProject(
+            store,
+            (v.name || `${source.name} copy`).slice(0, 80),
+            source.root,
+          );
+          const merged = {
+            ...created,
+            notes: source.notes,
+            cliAutomationDefault: source.cliAutomationDefault,
+            graphPositions: source.graphPositions,
+          };
+          store.put("project", merged);
+          store.event(
+            created.id,
+            "project.duplicated",
+            `Duplicated ${source.name} without its tabs or running terminals`,
+          );
+          return merged;
+        });
+        changed();
+        return copy;
+      }
+      case "project.delete": {
+        const projectId = key.parse(p.id);
+        const target = store.get<Project>("project", projectId);
+        const last = store.all<Project>("project").length === 1;
+        for (const s of store.all<Session>("session", projectId))
+          if (s.state === "running") await stopSession(s.id);
+        store.transaction(() => {
+          store.db
+            .prepare("DELETE FROM resources WHERE project_id=?")
+            .run(projectId);
+        });
+        store.db
+          .prepare("DELETE FROM events WHERE project_id=?")
+          .run(projectId);
+        // The workspace always needs somewhere to run: deleting the only
+        // project leaves a fresh empty one on the same folder.
+        const replacement = last
+          ? makeProject(store, "Workspace", target.root)
+          : undefined;
+        changed();
+        return { deleted: projectId, replacementId: replacement?.id };
       }
       case "layout.save": {
         const v = z
@@ -727,7 +804,9 @@ export async function runCoordinator(dir: string) {
             args: z.array(z.string().max(8192)).max(50).default([]),
             cwd: str,
             recovery: z.enum(["relaunch", "prompt", "never"]).default("prompt"),
-            provider: z.enum(["codex", "claude", "generic"]).optional(),
+            provider: z
+              .enum(["codex", "claude", "opencode", "freebuff", "generic"])
+              .optional(),
             adapter: z.enum(["cli", "app-server"]).optional(),
             cliAutomation: z.boolean().optional(),
             cliReadyPattern: z.string().max(200).optional(),
@@ -788,7 +867,9 @@ export async function runCoordinator(dir: string) {
         const a = store.get<Agent>("agent", s.agentId || "");
         if (
           a.adapter !== "cli" ||
-          !["codex", "claude", "generic"].includes(a.provider)
+          !["codex", "claude", "opencode", "freebuff", "generic"].includes(
+            a.provider,
+          )
         )
           throw new Error("Choose a supported CLI agent");
         store.put("session", { ...s, launch: a.provider });
@@ -1191,6 +1272,8 @@ export async function runCoordinator(dir: string) {
       }
       case "delivery.retry":
         return deliveryRouter.retry(key.parse(p.id));
+      case "delivery.review":
+        return deliveryRouter.review(key.parse(p.id));
       case "draft.save": {
         const v = z
           .object({
@@ -1549,10 +1632,43 @@ export async function runCoordinator(dir: string) {
       }
       case "settings.get":
         return settings;
+      case "diagnostics": {
+        const sessions = store.all<Session>("session");
+        const count = (sql: string) => {
+          try {
+            return Number((store.db.prepare(sql).get() as any)?.c) || 0;
+          } catch {
+            return 0;
+          }
+        };
+        let bytes = 0;
+        try {
+          bytes = statSync(join(dir, "workspace.sqlite")).size;
+        } catch {}
+        const status = vault.status();
+        return [
+          "TermSanity diagnostics",
+          `generated: ${new Date().toISOString()}`,
+          `version: ${VERSION}`,
+          `service: pid ${process.pid} · up ${Math.round((Date.now() - new Date(startedAt).getTime()) / 60000)} min · node ${process.version} · ${process.platform} ${process.arch}`,
+          `data folder: ${dir}`,
+          `database: ${(bytes / 1048576).toFixed(1)} MB · ${count("SELECT COUNT(*) c FROM events")} events`,
+          `workspace: ${store.all("project").length} projects · ${sessions.length} sessions (${sessions.filter((s) => s.state === "running").length} running) · ${store.all("agent").length} agents · ${store.all("task").length} tasks`,
+          `terminals attached: ${hosts.size} · UI windows: ${uiWindows.size}`,
+          `settings: theme ${settings.theme} · terminal ${settings.terminal.fontSize} pt · notifications ${settings.notifications.enabled ? "on" : "off"} (toast ${settings.notifications.toast ? "on" : "off"}, sound ${settings.notifications.sound ? "on" : "off"}) · retention ${settings.retention.days}d/${settings.retention.chatDays}d · history ${status.configured ? (status.unlocked ? "encrypted, unlocked" : "encrypted, locked") : "not encrypted"}`,
+          `log: ${serviceLogPath(dir)}`,
+          "",
+          "--- recent log ---",
+          readLogTail(dir, 150) || "(no entries yet)",
+        ].join("\n");
+      }
       case "settings.update": {
         const v = z
           .object({
             theme: z.enum(["dark", "light", "system"]).optional(),
+            terminal: z
+              .object({ fontSize: z.number().min(8).max(22).optional() })
+              .optional(),
             notifications: z
               .object({
                 enabled: z.boolean().optional(),

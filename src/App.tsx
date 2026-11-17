@@ -69,7 +69,7 @@ import brandMark from "../app-icon.svg";
 import { connect, onMessage, rpc, openExternal } from "./api";
 import TerminalView from "./TerminalView";
 import { sessionActivity } from "./activity";
-import { CODEX_DEFAULT_ARGS } from "./cli-defaults";
+import { CODEX_DEFAULT_ARGS, PROVIDER_LABELS } from "./cli-defaults";
 import {
   ChatPane,
   EventsPane,
@@ -135,14 +135,31 @@ export default function App() {
     [maximized, setMaximized] = useState(""),
     [modal, setModal] = useState<NewDialog | null>(null),
     [toast, setToast] = useState(""),
-    [saving, setSaving] = useState(false),
     [needsOpen, setNeedsOpen] = useState(false),
     [changes, setChanges] = useState<{
       agentId?: string;
       title: string;
     } | null>(null),
-    [bootError, setBootError] = useState("");
+    [bootError, setBootError] = useState(""),
+    [tabMenu, setTabMenu] = useState<{
+      x: number;
+      y: number;
+      tab: Tab;
+      groupId: string;
+    } | null>(null),
+    [projectMenu, setProjectMenu] = useState<{
+      x: number;
+      y: number;
+      projectId: string;
+      confirm?: boolean;
+    } | null>(null),
+    [pendingTool, setPendingTool] = useState<{
+      projectId: string;
+      kind: PaneKind;
+    } | null>(null);
+  const [shellTheme, setShellTheme] = useState<"dark" | "light">("dark");
   const detached = new URLSearchParams(location.search).get("pane");
+  const ownWindow=useRef<{id:string;pid:number;handle:number}|undefined>(undefined);
   const [layouts, setLayouts] = useState<Record<string, Layout>>({});
   const layoutRef = useRef<Record<string, Layout>>({}),
     revisionRef = useRef<Record<string, number>>({}),
@@ -195,8 +212,26 @@ export default function App() {
       }
     }
   }, []);
+  // Zoom lives in settings so every terminal and every window follow it; the
+  // terminal computes the new size and sends the absolute value.
+  const zoomTerminal = useCallback(
+    (fontSize: number) => {
+      void rpc("settings.update", { terminal: { fontSize } })
+        .then(() => refresh())
+        .catch((e: any) => notify(e.message));
+    },
+    [refresh, notify],
+  );
+  useEffect(() => {
+    let disposed=false;
+    const register=async()=>{if(!isTauri())return;try{ownWindow.current??=await invoke('window_identity');if(!disposed)await rpc('ui.register',{...ownWindow.current,paneId:detached||undefined});}catch{}};
+    void register();const timer=setInterval(register,10000);return()=>{disposed=true;clearInterval(timer);};
+  },[detached]);
   useEffect(() => {
     const off = onMessage((m) => {
+      if(m.type==='ui.focus'&&m.windowId===(ownWindow.current?.id||'main')){
+        setProjectId(m.projectId);localStorage.setItem('termsanity.project',m.projectId);setPage('workspace');setFocused(m.groupId);setMaximized('');setModal(null);void refresh();if(isTauri())void invoke('focus_self').catch(()=>{});
+      }
       if (m.type === "connection") {
         setConnected(m.connected);
         if (m.message) setBootError(m.message);
@@ -237,6 +272,7 @@ export default function App() {
         mode === "system" ? (media.matches ? "light" : "dark") : mode;
       document.documentElement.dataset.theme = resolved;
       document.documentElement.style.colorScheme = resolved;
+      setShellTheme(resolved);
     };
     apply();
     if (mode !== "system") return;
@@ -269,7 +305,6 @@ export default function App() {
   async function flush(pid: string) {
     if (running.current.has(pid)) return;
     running.current.add(pid);
-    setSaving(true);
     try {
       while (pending.current.has(pid)) {
         const next = pending.current.get(pid)!;
@@ -293,7 +328,6 @@ export default function App() {
       }
     } finally {
       running.current.delete(pid);
-      setSaving(running.current.size > 0);
       void refresh();
     }
   }
@@ -353,6 +387,30 @@ export default function App() {
       updateGroup(node, gid, (g) => ({ ...g, active: tid })),
     );
   }
+  /** Drop a menu under the element that opened it, for keyboard users. */
+  function menuPosition(el: HTMLElement) {
+    const box = el.getBoundingClientRect();
+    return { x: box.left, y: box.bottom + 2 };
+  }
+  function menuKeys(close: () => void) {
+    return (e: any) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const items = [
+        ...e.currentTarget.querySelectorAll("button:not([disabled])"),
+      ] as HTMLElement[];
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      items[
+        (at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length
+      ].focus();
+    };
+  }
   function closeTab(gid: string, tid: string) {
     changeLayout((node) =>
       updateGroup(node, gid, (g) => {
@@ -381,6 +439,53 @@ export default function App() {
   }
   const handoff = (text: string, source: string) =>
     setModal({ type: "handoff", text, source });
+  // Tools chosen from a project's context menu need that project selected and
+  // its layout mounted before a tab can be added to it.
+  useEffect(() => {
+    if (!pendingTool || project?.id !== pendingTool.projectId || !layout)
+      return;
+    const target = groups(layout)[0];
+    setPendingTool(null);
+    if (!target) return;
+    if (pendingTool.kind === "terminal" || pendingTool.kind === "agent")
+      setModal({ type: "new", groupId: target.id, kind: pendingTool.kind });
+    else addTab(target.id, pendingTool.kind);
+  }, [pendingTool, project?.id, layout]);
+  function openProjectTool(pid: string, kind: PaneKind) {
+    setProjectMenu(null);
+    setMaximized("");
+    setProjectId(pid);
+    setPendingTool({ projectId: pid, kind });
+  }
+  async function duplicateProject(pid: string) {
+    try {
+      const copy = await rpc<Project>("project.duplicate", { id: pid });
+      await refresh();
+      setProjectId(copy.id);
+      notify(`Duplicated as ${copy.name}. Its tabs start empty.`);
+    } catch (e: any) {
+      notify(e.message);
+    }
+  }
+  async function deleteProject(pid: string) {
+    try {
+      const remaining = (data?.projects || []).filter((p) => p.id !== pid);
+      const result = await rpc<{ deleted: string; replacementId?: string }>(
+        "project.delete",
+        { id: pid },
+      );
+      await refresh();
+      if (project?.id === pid)
+        setProjectId(result.replacementId || remaining[0]?.id || "");
+      notify(
+        result.replacementId
+          ? "Project deleted. A fresh workspace replaced it."
+          : "Project deleted",
+      );
+    } catch (e: any) {
+      notify(e.message);
+    }
+  }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.shiftKey && e.code === "KeyP") || e.key === "F1") {
@@ -402,6 +507,31 @@ export default function App() {
         e.preventDefault();
         const t = focusGroup.tabs[Number(e.key) - 1];
         if (t) activate(focusGroup.id, t.id);
+      } else if (e.ctrlKey && e.code === "Tab" && focusGroup) {
+        e.preventDefault();
+        const tabs = focusGroup.tabs;
+        if (tabs.length > 1) {
+          const at = tabs.findIndex((t) => t.id === focusGroup.active);
+          const next =
+            (at + (e.shiftKey ? tabs.length - 1 : 1) + tabs.length) %
+            tabs.length;
+          activate(focusGroup.id, tabs[next].id);
+        }
+      } else if (
+        e.ctrlKey &&
+        e.altKey &&
+        /^Arrow(Left|Right|Up|Down)$/.test(e.key) &&
+        allGroups.length > 1
+      ) {
+        e.preventDefault();
+        const at = Math.max(
+          0,
+          allGroups.findIndex((g) => g.id === focusGroup?.id),
+        );
+        const back = e.key === "ArrowLeft" || e.key === "ArrowUp";
+        const next =
+          (at + (back ? allGroups.length - 1 : 1)) % allGroups.length;
+        setFocused(allGroups[next].id);
       } else if (e.key === "Escape") {
         setModal(null);
         setMaximized("");
@@ -422,6 +552,9 @@ export default function App() {
       ) : (
         <TerminalView
           session={s}
+          fontSize={data.settings.terminal.fontSize}
+          shellTheme={shellTheme}
+          onZoom={zoomTerminal}
           status={sessionActivity(s, a, data)}
           agent={a}
           deliveries={data.deliveries || []}
@@ -584,28 +717,6 @@ export default function App() {
                       Remove pane (keep sessions)
                     </button>
                   )}
-                  {active && allGroups.length > 1 && (
-                    <>
-                      <div className="menu-label">MOVE ACTIVE TAB TO</div>
-                      {allGroups
-                        .filter((other) => other.id !== g.id)
-                        .map((other) => (
-                          <button
-                            key={other.id}
-                            onClick={() => {
-                              changeLayout((node) =>
-                                moveTab(node, active.id, other.id),
-                              );
-                              setFocused(other.id);
-                              setMenu(false);
-                            }}
-                          >
-                            Pane {allGroups.indexOf(other) + 1} ·{" "}
-                            {other.tabs[0]?.title || "Empty pane"}
-                          </button>
-                        ))}
-                    </>
-                  )}
                   <div className="menu-label">ADD TO THIS PANE</div>
                   {kinds.map(([kind, label]) => (
                     <button
@@ -660,9 +771,33 @@ export default function App() {
                 onDoubleClick={() =>
                   setModal({ type: "rename", tab, groupId: g.id })
                 }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setFocused(g.id);
+                  setTabMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    tab,
+                    groupId: g.id,
+                  });
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") activate(g.id, tab.id);
-                  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                  else if (e.key === "F2") {
+                    e.preventDefault();
+                    setModal({ type: "rename", tab, groupId: g.id });
+                  } else if (
+                    e.key === "ContextMenu" ||
+                    (e.key === "F10" && e.shiftKey)
+                  ) {
+                    e.preventDefault();
+                    setFocused(g.id);
+                    setTabMenu({
+                      ...menuPosition(e.currentTarget),
+                      tab,
+                      groupId: g.id,
+                    });
+                  } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                     e.preventDefault();
                     activate(
                       g.id,
@@ -951,6 +1086,26 @@ export default function App() {
                     setProjectId(p.id);
                     setMaximized("");
                   }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setProjectMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      projectId: p.id,
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "ContextMenu" ||
+                      (e.key === "F10" && e.shiftKey)
+                    ) {
+                      e.preventDefault();
+                      setProjectMenu({
+                        ...menuPosition(e.currentTarget),
+                        projectId: p.id,
+                      });
+                    }
+                  }}
                 >
                   <FolderOpen size={15} />
                   <span>{p.name}</span>
@@ -1058,11 +1213,7 @@ export default function App() {
                   <button key={s.id} onClick={() => showSession(s)}>
                     <Bot size={13} />
                     <span>
-                      {s.activity?.provider === "codex"
-                        ? "Codex"
-                        : s.activity?.provider === "claude"
-                          ? "Claude"
-                          : s.title}{" "}
+                      {PROVIDER_LABELS[s.activity?.provider || ""] || s.title}{" "}
                       · {s.title}
                     </span>
                     <span
@@ -1135,10 +1286,6 @@ export default function App() {
             </span>
             <h1>{project?.name || "TermSanity"}</h1>
             <span className="spacer" />
-            <span className="save-state">
-              <span className={"dot " + (saving ? "yellow" : "green")} />
-              {saving ? "Saving…" : "Saved locally"}
-            </span>
             <button
               className="compact-button"
               title="Choose, build, and save workspace layouts"
@@ -1255,6 +1402,124 @@ export default function App() {
           )}
         </main>
       </div>
+      {tabMenu && (
+        <>
+          <div className="dismiss-menu" onClick={() => setTabMenu(null)} />
+          <div
+            className="dropdown context-menu"
+            role="menu"
+            style={{ left: tabMenu.x, top: tabMenu.y }}
+            onKeyDown={menuKeys(() => setTabMenu(null))}
+          >
+            <div className="menu-label">{tabMenu.tab.title.toUpperCase()}</div>
+            <button
+              autoFocus
+              onClick={() => {
+                setModal({
+                  type: "rename",
+                  tab: tabMenu.tab,
+                  groupId: tabMenu.groupId,
+                });
+                setTabMenu(null);
+              }}
+            >
+              <FileText size={13} />
+              Rename tab
+            </button>
+            <button
+              onClick={() => {
+                closeTab(tabMenu.groupId, tabMenu.tab.id);
+                setTabMenu(null);
+              }}
+            >
+              <X size={13} />
+              Close view
+            </button>
+          </div>
+        </>
+      )}
+      {projectMenu &&
+        (() => {
+          const target = data?.projects.find(
+            (p) => p.id === projectMenu.projectId,
+          );
+          if (!target) return null;
+          return (
+            <>
+              <div
+                className="dismiss-menu"
+                onClick={() => setProjectMenu(null)}
+              />
+              <div
+                className="dropdown context-menu"
+                role="menu"
+                style={{ left: projectMenu.x, top: projectMenu.y }}
+                onKeyDown={menuKeys(() => setProjectMenu(null))}
+              >
+                <div className="menu-label">{target.name.toUpperCase()}</div>
+                {projectMenu.confirm ? (
+                  <div className="menu-confirm">
+                    <p>
+                      Delete <strong>{target.name}</strong> and its tabs, tasks,
+                      notes and history? Running terminals in it are stopped.
+                    </p>
+                    <div>
+                      <button
+                        className="danger"
+                        onClick={() => {
+                          const pid = target.id;
+                          setProjectMenu(null);
+                          void deleteProject(pid);
+                        }}
+                      >
+                        Delete project
+                      </button>
+                      <button
+                        onClick={() =>
+                          setProjectMenu({ ...projectMenu, confirm: false })
+                        }
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {kinds.map(([kind, label], index) => (
+                      <button
+                        key={kind}
+                        autoFocus={index === 0}
+                        onClick={() => openProjectTool(target.id, kind)}
+                      >
+                        <Plus size={13} />
+                        {label}
+                      </button>
+                    ))}
+                    <div className="menu-label">PROJECT</div>
+                    <button
+                      onClick={() => {
+                        setProjectMenu(null);
+                        void duplicateProject(target.id);
+                      }}
+                    >
+                      <FileText size={13} />
+                      Duplicate project
+                    </button>
+                    <button
+                      className="danger"
+                      onClick={() =>
+                        setProjectMenu({ ...projectMenu, confirm: true })
+                      }
+                    >
+                      <X size={13} />
+                      Delete project…
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          );
+        })()}
       <footer className="statusbar">
         {connected && (
           <span title="Running terminal sessions in this project. Closing this window leaves them running.">
@@ -1924,6 +2189,8 @@ function Dialog(props: DialogProps) {
                         >
                           <option value="codex">Codex</option>
                           <option value="claude">Claude Code</option>
+                          <option value="opencode">opencode</option>
+                          <option value="freebuff">Freebuff</option>
                           <option value="generic">Generic CLI</option>
                         </select>
                       </label>
@@ -2335,6 +2602,19 @@ function Dialog(props: DialogProps) {
                     <ShieldCheck size={14} />
                     Recovery policies
                   </button>
+                  <button
+                    title="Copy a version, runtime and log summary for troubleshooting"
+                    onClick={() =>
+                      void act(async () => {
+                        const text = await rpc<string>("diagnostics");
+                        await navigator.clipboard.writeText(text);
+                        notify("Diagnostics copied to the clipboard.");
+                      })
+                    }
+                  >
+                    <Copy size={14} />
+                    Copy diagnostics
+                  </button>
                 </div>
                 {isTauri() && (
                   <label className="toggle-field">
@@ -2411,13 +2691,35 @@ function Dialog(props: DialogProps) {
                   <kbd>Alt 1…9</kbd>
                 </div>
                 <div className="shortcut-row">
+                  <span>Next / previous tab</span>
+                  <kbd>Ctrl Tab · Ctrl ⇧ Tab</kbd>
+                </div>
+                <div className="shortcut-row">
+                  <span>Move focus between panes</span>
+                  <kbd>Ctrl Alt ← → ↑ ↓</kbd>
+                </div>
+                <div className="shortcut-row">
+                  <span>Rename focused tab / open tab menu</span>
+                  <kbd>F2 · ⇧ F10</kbd>
+                </div>
+                <div className="shortcut-row">
+                  <span>Terminal text size</span>
+                  <kbd>Ctrl + · Ctrl − · Ctrl 0</kbd>
+                </div>
+                <div className="shortcut-row">
                   <span>Copy / paste in terminal</span>
                   <kbd>Ctrl ⇧ C / V</kbd>
                 </div>
+                <div className="shortcut-row">
+                  <span>Agent composer</span>
+                  <kbd>Enter · ⇧ Enter · Ctrl Enter</kbd>
+                </div>
                 <p>
-                  Double-click a tab to rename. Drag tabs to reorder or move
-                  between panes. Drag a divider to resize; arrow keys work when
-                  it is focused.
+                  Enter sends a prompt; Shift+Enter adds a line; Ctrl+Enter
+                  holds it in the workspace queue. Right-click, double-click or
+                  press F2 on a tab to rename it, and Shift+F10 opens the same
+                  menu without a mouse. Drag tabs between panes to move them.
+                  Drag a divider to resize; arrow keys work when it is focused.
                 </p>
               </div>
               <div className="settings-section">
@@ -2602,7 +2904,15 @@ function Dialog(props: DialogProps) {
                     });
                     await refresh();
                     onProjectOpen(created.id);
+                    const first = groups(created.layout)[0];
                     close();
+                    // The project starts empty; the first tool is the user's pick.
+                    if (first)
+                      setModal({
+                        type: "new",
+                        groupId: first.id,
+                        kind: "terminal",
+                      });
                   })
                 }
               >

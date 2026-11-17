@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { atomicJSON } from "./common";
-import { codexCommand } from "./provider";
+import { codexCommand, freebuffCommand, opencodeCommand } from "./provider";
 import { CODEX_DEFAULT_ARGS } from "../src/cli-defaults";
 
 export function cliLaunch(config: any, hostFile: string, epoch: string) {
@@ -104,6 +104,14 @@ export function cliLaunch(config: any, hostFile: string, epoch: string) {
         ...(config.mcp ? ["--mcp-config", mcpFile] : []),
         ...(config.cliArgs || []),
       ],
+    };
+  }
+  if (config.launch === "opencode" || config.launch === "freebuff") {
+    const cli =
+      config.launch === "opencode" ? opencodeCommand() : freebuffCommand();
+    return {
+      command: cli.command,
+      args: [...cli.args, ...(config.cliArgs || [])],
     };
   }
   return { command: config.executable, args: config.args || [] };

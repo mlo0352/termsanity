@@ -29,7 +29,7 @@ export default function InputRecovery({
   }
   return (
     <details className="input-recovery">
-      <summary>
+      <summary title="Text drafts and Tab-queued follow-ups have recovery copies. Restoring pastes text into the CLI without pressing Enter. Check history before sending a saved copy again.">
         <ShieldCheck size={12} />
         {items.some((b) => b.status === "needs-review")
           ? "Saved input needs review"
@@ -40,11 +40,6 @@ export default function InputRecovery({
           {items.length} saved
         </span>
       </summary>
-      <p>
-        Text drafts and Tab-queued follow-ups have recovery copies. Restoring
-        pastes text into the CLI without pressing Enter. Check history before
-        sending a saved copy again.
-      </p>
       {draft?.text && (
         <article>
           <strong>Current CLI draft · saved</strong>

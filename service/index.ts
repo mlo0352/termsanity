@@ -11,6 +11,7 @@ import {
 } from "./common";
 import { runHost } from "./host";
 import { runCoordinator } from "./coordinator";
+import { configureLogging } from "./diagnostics";
 const dir = dataDir();
 if (process.argv.includes("--host")) {
   runHost(dir, process.argv[process.argv.indexOf("--host") + 1]).catch((e) => {
@@ -18,6 +19,7 @@ if (process.argv.includes("--host")) {
     process.exit(1);
   });
 } else if (process.argv.includes("--supervisor")) {
+  configureLogging(dir);
   const lock = join(dir, "supervisor.json");
   if (!acquireLock(dir, "supervisor")) process.exit(0);
   atomicJSON(lock, { pid: process.pid });
@@ -58,6 +60,7 @@ if (process.argv.includes("--host")) {
   }
   launch();
 } else {
+  configureLogging(dir);
   if (!acquireLock(dir, "controller")) process.exit(0);
   process.on("exit", () => releaseLock(dir, "controller"));
   runCoordinator(dir).catch((e) => {

@@ -192,6 +192,14 @@ fn open_external(url: String) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 #[tauri::command]
+fn window_identity(window:tauri::WebviewWindow)->Result<serde_json::Value,String>{
+ #[cfg(windows)] let handle=window.hwnd().map_err(|e|e.to_string())?.0 as usize as u64;
+ #[cfg(not(windows))] let handle=0u64;
+ Ok(serde_json::json!({"id":window.label(),"pid":std::process::id(),"handle":handle}))
+}
+#[tauri::command]
+fn focus_self(window:tauri::WebviewWindow)->Result<(),String>{window.show().map_err(|e|e.to_string())?;window.unminimize().map_err(|e|e.to_string())?;window.set_focus().map_err(|e|e.to_string())}
+#[tauri::command]
 fn autostart_status() -> bool {
     #[cfg(windows)]
     {
@@ -274,6 +282,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             new_window,
+            window_identity,
+            focus_self,
             open_external,
             autostart_status,
             set_autostart

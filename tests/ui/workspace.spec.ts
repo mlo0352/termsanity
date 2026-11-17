@@ -215,6 +215,17 @@ test("drag tabs, resize splits, follow a file, and edit the graph", async ({
   await divider.focus();
   await divider.press("ArrowDown");
   await page.waitForTimeout(200);
+  // The default project now starts empty, so give its pane a shell: the graph
+  // should show both agent endpoints and plain terminal endpoints.
+  await page
+    .getByTestId("pane-group")
+    .first()
+    .getByRole("button", { name: "New nested tab" })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add tab", exact: true })
+    .click();
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Connections" })
@@ -278,6 +289,11 @@ test("minimal new projects, irregular layouts, custom grids and named restore", 
   await page
     .getByRole("button", { name: "Create workspace", exact: true })
     .click();
+  // A new project is empty, so creating it asks for the first tool.
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add tab", exact: true })
+    .click();
   await expect(page.locator(".workspace-heading h1")).toHaveText(
     "Layout laboratory",
   );
@@ -302,14 +318,11 @@ test("minimal new projects, irregular layouts, custom grids and named restore", 
     .nth(2)
     .getByRole("button", { name: "Planning chat", exact: true })
     .click();
+  // Dragging replaced the Pane menu's "Move active tab to" entries. The tab's
+  // accessible name also carries its activity label and close button.
   await page
-    .getByTestId("pane-group")
-    .first()
-    .getByRole("button", { name: "Pane menu", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Pane 2 · Notes", exact: true })
-    .click();
+    .getByRole("tab", { name: /^PowerShell/ })
+    .dragTo(page.getByTestId("pane-group").nth(1).locator(".pane-header"));
   await expect(
     page.getByTestId("pane-group").nth(1).getByRole("tab"),
   ).toHaveCount(2);
@@ -350,7 +363,6 @@ test("minimal new projects, irregular layouts, custom grids and named restore", 
     .click();
   await expect(page.getByTestId("pane-group")).toHaveCount(3);
   await expect(page.getByRole("tab")).toHaveCount(4);
-  await expect(page.locator(".save-state")).toHaveText("Saved locally");
   await page.reload();
   await expect(page.getByTestId("service-connection")).toHaveAttribute(
     "data-connected",
@@ -561,4 +573,115 @@ test("embedded CLI activity, native Tab protection, and scheduled agent labels",
   );
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.screenshot({ path: "test-results/input-recovery.png" });
+});
+test('ChatPort focus selects the exact project, pane and nested tab without launching another agent',async({page})=>{
+ await page.goto('/');await expect(page.getByTestId('service-connection')).toHaveAttribute('data-connected','true');
+ const nativeId=randomUUID(),project=await call('project.create',{name:'ChatPort focus fixture',root:process.cwd()});const session=await call('session.create',{projectId:project.id,title:'Exact chat target',provider:'codex',adapter:'cli',executable:'powershell.exe',args:[],cliArgs:['resume',nativeId],cwd:project.root});
+ const group=project.layout;const tabId=randomUUID();group.tabs.push({id:tabId,kind:'agent',title:session.title,subjectId:session.id});group.active=group.tabs[0].id;
+ await call('layout.save',{projectId:project.id,revision:project.revision,layout:group});await call('ui.register',{id:'main',pid:process.pid,handle:0});
+ const before=(await call('snapshot')).sessions.length;expect((await call('ui.focus',{nativeId:randomUUID(),provider:'codex'})).found).toBe(false);
+ const focused=await call('ui.focus',{nativeId,provider:'codex',includeStopped:true});expect(focused.found).toBe(true);expect(focused.tabId).toBe(tabId);expect(focused.groupId).toBe(group.id);await expect(page.getByRole('tab',{name:/Exact chat target/})).toHaveAttribute('aria-selected','true');expect((await call('snapshot')).sessions.length).toBe(before);expect((await call('snapshot')).sessions.find((s:any)=>s.id===session.id).state).toBe('stopped');
+ await call('ui.register',{id:'pane-'+group.id,paneId:group.id,pid:process.pid,handle:42});expect((await call('ui.focus',{nativeId,provider:'codex',includeStopped:true})).handle).toBe(42);
+});
+test("terminal zoom, keyboard tab switching, keyboard menus and diagnostics", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const project = await call("project.create", {
+    name: "Keyboard lab",
+    root: process.cwd(),
+  });
+  await page.addInitScript(
+    (id) => localStorage.setItem("termsanity.project", id),
+    project.id,
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("service-connection")).toHaveAttribute(
+    "data-connected",
+    "true",
+  );
+  await page
+    .getByRole("button", { name: "New nested tab", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add tab", exact: true })
+    .click();
+  const shell = page.getByRole("tab", { name: /^PowerShell/ });
+  await expect(shell).toBeVisible();
+  await page
+    .getByRole("button", { name: "New nested tab", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Notes", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add tab", exact: true })
+    .click();
+  const notes = page.getByRole("tab", { name: /^Notes/ });
+  await expect(notes).toBeVisible();
+  // Ctrl+Tab cycles inside the focused pane without reaching the shell.
+  await shell.click();
+  await page.keyboard.press("Control+Tab");
+  await expect(notes).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Control+Shift+Tab");
+  await expect(shell).toHaveAttribute("aria-selected", "true");
+  // Zoom is a setting, so it must survive the round trip to the service.
+  const fontSize = async () =>
+    (await call("snapshot")).settings.terminal.fontSize;
+  await page.locator(".xterm").first().click();
+  await page.keyboard.press("Control+Equal");
+  await expect.poll(fontSize).toBe(13);
+  await page.keyboard.press("Control+Minus");
+  await expect.poll(fontSize).toBe(12.5);
+  await page.keyboard.press("Control+Minus");
+  await expect.poll(fontSize).toBe(12);
+  await page.keyboard.press("Control+0");
+  await expect.poll(fontSize).toBe(12.5);
+  // F2 and Shift+F10 reach the same actions as double-click and right-click.
+  await shell.press("F2");
+  await page.getByRole("dialog").getByRole("textbox").fill("Shell");
+  await page.getByRole("button", { name: "Save title" }).click();
+  const renamed = page.getByRole("tab", { name: /^Shell/ });
+  await expect(renamed).toBeVisible();
+  await renamed.press("Shift+F10");
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button").first()).toBeFocused();
+  await menu.press("ArrowDown");
+  await expect(menu.getByRole("button").nth(1)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  // The light palette has to reach the emulator, not just the app chrome.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Light", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const root = document.querySelector(".xterm");
+        if (!root) return "";
+        return [root, ...root.querySelectorAll("*")]
+          .map((n) => getComputedStyle(n).backgroundColor)
+          .join(" ");
+      }),
+    )
+    .toContain("rgb(251, 252, 253)");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Dark", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // Copy diagnostics is the support path: real report, real clipboard.
+  await page
+    .getByRole("button", { name: "Copy diagnostics", exact: true })
+    .click();
+  await expect(page.locator(".toast")).toContainText("Diagnostics copied");
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain("TermSanity diagnostics");
+  expect(report).toMatch(/^version: \d+\.\d+\.\d+$/m);
+  expect(report).toContain("--- recent log ---");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
 });

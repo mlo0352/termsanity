@@ -243,6 +243,43 @@ export class DeliveryRouter {
         error: "The CLI terminal ended; review its last output before retrying",
       });
   }
+  /**
+   * Some TUIs (opencode among them) keep a failed prompt in their input box and
+   * never report a result. A human can retire that attempt, review the terminal,
+   * and then use retry instead of restarting the agent.
+   */
+  review(id: string) {
+    const d = this.store.get<Delivery>("delivery", id);
+    if (d.status !== "delivered")
+      throw new Error(
+        "Only a submitted delivery with no recorded response can be marked for review",
+      );
+    const reason =
+      "Marked for review: the CLI never reported a response. Check the terminal, then retry.";
+    this.store.transaction(() => {
+      this.status(d, "uncertain", reason);
+      if (d.taskId) {
+        const task = this.store.get<Task>("task", d.taskId);
+        if (!["completed", "cancelled", "failed"].includes(task.status))
+          this.store.put("task", { ...task, status: "interrupted" });
+      }
+      if (d.messageId)
+        this.store.put("message", {
+          ...this.store.get("message", d.messageId),
+          status: "uncertain",
+        });
+      this.store.event(
+        d.projectId,
+        "delivery.uncertain",
+        reason,
+        "human",
+        d.agentId,
+        d.taskId,
+      );
+    });
+    this.hooks.changed();
+    return this.store.get<Delivery>("delivery", id);
+  }
   retry(id: string) {
     const old = this.store.get<Delivery>("delivery", id);
     if (!["uncertain", "failed"].includes(old.status))

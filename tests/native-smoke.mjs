@@ -33,6 +33,7 @@ async function launch() {
       ...process.env,
       TERMSANITY_DATA: dir,
       TERMSANITY_ROOT: process.cwd(),
+      WEBVIEW2_USER_DATA_FOLDER:join(dir,'webview'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9224",
     },
     stdio: "ignore",
@@ -213,7 +214,7 @@ try {
   assert.notEqual(creds.pid, servicePid);
   assert.equal(
     JSON.parse(await readFile(join(dir, "service.json"), "utf8")).version,
-    "0.1.5",
+    JSON.parse(await readFile(resolve('package.json'),'utf8')).version,
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page

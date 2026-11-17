@@ -38,17 +38,13 @@ export default function PromptQueue({
   }
   return (
     <details className="prompt-queue" open={pending > 0}>
-      <summary>
+      <summary title="These prompts live in the workspace database, not just in the terminal. After a crash or reboot they are still here to edit, copy or send.">
         <Inbox size={12} />
         Prompt queue
         <span>
           {pending} held · {items.filter((o) => o.status === "sent").length} sent
         </span>
       </summary>
-      <p>
-        These prompts live in the workspace database, not just in the terminal.
-        After a crash or reboot they are still here to edit, copy or send.
-      </p>
       {items.slice(0, 40).map((o) => (
         <article key={o.id} className={"outbox-item " + o.status}>
           <div className="outbox-meta">

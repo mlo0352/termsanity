@@ -108,10 +108,18 @@ test(
     });
     let snap = await call("snapshot");
     const project = snap.projects[0];
-    const shell = snap.sessions.find((s) => !s.agentId);
     assert.equal(snap.agents.length, 0);
-    assert.equal(snap.sessions.length, 1);
+    // A new workspace starts empty, so this test creates its own shell.
+    assert.equal(snap.sessions.length, 0);
     assert.equal(project.layout.type, "group");
+    const shell = await call("session.create", {
+      projectId: project.id,
+      title: "PowerShell",
+      executable: "powershell.exe",
+      args: [],
+      cwd: project.root,
+      recovery: "relaunch",
+    });
     for (const title of ["Architect", "Builder"])
       await call("session.create", {
         projectId: project.id,
@@ -279,11 +287,29 @@ test(
     await t.test(
       "Named layouts persist and reject another project session reference",
       async () => {
-        const current = (await call("snapshot")).projects[0];
+        // Ownership is proven by a session reference, and new projects start
+        // with no tabs, so this layout references the shell created above.
+        const current = (await call("snapshot")).projects.find(
+          (p) => p.id === project.id,
+        );
+        const tabId = crypto.randomUUID();
+        const layout = {
+          id: current.layout.id,
+          type: "group",
+          tabs: [
+            {
+              id: tabId,
+              kind: "terminal",
+              title: "PowerShell",
+              subjectId: shell.id,
+            },
+          ],
+          active: tabId,
+        };
         const saved = await call("layout-template.save", {
           projectId: project.id,
           name: "My working layout",
-          layout: current.layout,
+          layout,
         });
         assert.equal(saved.name, "My working layout");
         assert.equal((await call("snapshot")).savedLayouts.length, 1);
@@ -295,7 +321,7 @@ test(
           call("layout-template.save", {
             projectId: other.id,
             name: "Invalid cross-project layout",
-            layout: current.layout,
+            layout,
           }),
           /different project/,
         );

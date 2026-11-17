@@ -42,7 +42,7 @@ export type Project = {
 export type Session = {
   cliArgs?: string[];
   activity?: CliActivity;
-  launch?: "codex" | "claude" | "generic";
+  launch?: "codex" | "claude" | "opencode" | "freebuff" | "generic";
   cli?: CliStatus;
   id: string;
   projectId: string;
@@ -61,7 +61,7 @@ export type Session = {
   exitCode?: number;
 };
 export type CliActivity = {
-  provider?: "codex" | "claude" | "generic";
+  provider?: "codex" | "claude" | "opencode" | "freebuff" | "generic";
   state: "working" | "idle" | "attention" | "unknown";
   detail: string;
   observedAt: string;
@@ -90,7 +90,7 @@ export type Agent = {
   id: string;
   projectId: string;
   name: string;
-  provider: "codex" | "claude" | "generic";
+  provider: "codex" | "claude" | "opencode" | "freebuff" | "generic";
   terminalId: string;
   role: string;
   mode: "human_takeover" | "orchestrated" | "paused" | "read_only";
@@ -201,6 +201,7 @@ export type Settings = {
     email: string;
     phone: string;
   };
+  terminal: { fontSize: number };
   retention: { days: number; chatDays: number };
   chatIndex: { enabled: boolean; sources: Record<string, boolean> };
   privacy: { requirePassword: boolean };

@@ -26,8 +26,43 @@ import type {
 } from "./types";
 import AgentInbox from "./AgentInbox";
 import InputRecovery from "./InputRecovery";
+import { PROVIDER_LABELS } from "./cli-defaults";
 import PromptQueue from "./PromptQueue";
 import type { sessionActivity } from "./activity";
+/** Light mode needs its own palette; the dark defaults are unreadable on white. */
+const PALETTES = {
+  dark: {
+    background: "#121519",
+    foreground: "#cdd5df",
+    cursor: "#b6e4a4",
+    selectionBackground: "#3d5248",
+    black: "#1c2026",
+    red: "#f48b91",
+    green: "#b6e4a4",
+    yellow: "#e8c784",
+    blue: "#8ab4ef",
+    magenta: "#c6a0e8",
+    cyan: "#80c9ce",
+    white: "#d8dee9",
+    brightBlack: "#647080",
+  },
+  light: {
+    background: "#fbfcfd",
+    foreground: "#242b34",
+    cursor: "#2f6f4f",
+    cursorAccent: "#fbfcfd",
+    selectionBackground: "#cfe3d8",
+    black: "#242b34",
+    red: "#b3341f",
+    green: "#2f7d43",
+    yellow: "#806410",
+    blue: "#2a5fa8",
+    magenta: "#7b4b9d",
+    cyan: "#1c6c72",
+    white: "#5b6472",
+    brightBlack: "#6b7684",
+  },
+} as const;
 export default function TerminalView({
   session: s,
   agent,
@@ -36,12 +71,18 @@ export default function TerminalView({
   draft,
   nativeDraft,
   outbox,
+  fontSize,
+  shellTheme,
+  onZoom,
   refresh,
   status,
   active,
   notify,
 }: {
   session: Session;
+  fontSize: number;
+  shellTheme: "dark" | "light";
+  onZoom: (fontSize: number) => void;
   agent?: Agent;
   deliveries: Delivery[];
   backups: PromptBackup[];
@@ -55,7 +96,11 @@ export default function TerminalView({
 }) {
   const container = useRef<HTMLDivElement>(null),
     termRef = useRef<Terminal>(null),
+    fitRef = useRef<FitAddon>(null),
     searchRef = useRef<SearchAddon>(null);
+  // A zoom the user just made owns the terminal until its setting has
+  // round-tripped; a slower refresh must not push an older size back over it.
+  const fontPending = useRef<{ size: number; at: number } | null>(null);
   const [search, setSearch] = useState(false),
     [query, setQuery] = useState(""),
     [denied, setDenied] = useState("");
@@ -65,29 +110,16 @@ export default function TerminalView({
     if (!container.current) return;
     const term = new Terminal({
       fontFamily: "Cascadia Code, Cascadia Mono, Consolas, monospace",
-      fontSize: 12.5,
+      fontSize,
       lineHeight: 1.18,
       cursorBlink: true,
       scrollback: 6000,
       allowProposedApi: false,
-      theme: {
-        background: "#121519",
-        foreground: "#cdd5df",
-        cursor: "#b6e4a4",
-        selectionBackground: "#3d5248",
-        black: "#1c2026",
-        red: "#f48b91",
-        green: "#b6e4a4",
-        yellow: "#e8c784",
-        blue: "#8ab4ef",
-        magenta: "#c6a0e8",
-        cyan: "#80c9ce",
-        white: "#d8dee9",
-        brightBlack: "#647080",
-      },
+      theme: PALETTES[shellTheme],
     });
     const fit = new FitAddon(),
       finder = new SearchAddon();
+    fitRef.current = fit;
     term.loadAddon(fit);
     term.loadAddon(finder);
     term.loadAddon(
@@ -172,6 +204,38 @@ export default function TerminalView({
           .catch((e) => notify(e.message));
         return false;
       }
+      if (e.type === "keydown" && e.ctrlKey && !e.altKey) {
+        const step =
+          e.code === "Equal" || e.code === "NumpadAdd"
+            ? 0.5
+            : e.code === "Minus" || e.code === "NumpadSubtract"
+              ? -0.5
+              : 0;
+        if (e.code === "Digit0" || e.code === "Numpad0") {
+          fontPending.current = { size: 12.5, at: Date.now() };
+          onZoom(12.5);
+          return false;
+        }
+        if (step) {
+          // The terminal holds the live size, so a fast second press steps from
+          // the size on screen instead of from a not-yet-refreshed setting.
+          const current = term.options.fontSize ?? fontSize;
+          const next = Math.min(22, Math.max(8, current + step));
+          if (next !== current) {
+            term.options.fontSize = next;
+            fitRef.current?.fit();
+            send({
+              type: "resize",
+              id: s.id,
+              cols: term.cols,
+              rows: term.rows,
+            });
+            fontPending.current = { size: next, at: Date.now() };
+            onZoom(next);
+          }
+          return false;
+        }
+      }
       return true;
     });
     return () => {
@@ -180,9 +244,36 @@ export default function TerminalView({
       ro.disconnect();
       cancelAnimationFrame(raf);
       data.dispose();
+      fitRef.current = null;
       term.dispose();
     };
   }, [s.id]);
+  // Size and palette changes reach a terminal that is already open; the effect
+  // above only builds the xterm instance once per session.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = PALETTES[shellTheme];
+  }, [shellTheme, s.id]);
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const pending = fontPending.current;
+    if (pending && pending.size !== fontSize) {
+      // Wait for this zoom to be stored, but never wait forever if it failed.
+      if (Date.now() - pending.at < 4000) return;
+      fontPending.current = null;
+    } else if (pending) fontPending.current = null;
+    if (term.options.fontSize === fontSize) return;
+    term.options.fontSize = fontSize;
+    const raf = requestAnimationFrame(() => {
+      try {
+        fitRef.current?.fit();
+      } catch {}
+      send({ type: "resize", id: s.id, cols: term.cols, rows: term.rows });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [fontSize, s.id]);
   useEffect(() => {
     if (active) {
       const t = setTimeout(() => {
@@ -431,11 +522,7 @@ export default function TerminalView({
               >
                 <Play size={13} />
                 Launch{" "}
-                {agent.provider === "codex"
-                  ? "Codex"
-                  : agent.provider === "claude"
-                    ? "Claude Code"
-                    : "agent CLI"}
+                {PROVIDER_LABELS[agent.provider] || "agent CLI"}
               </button>
             )}
             {agent?.provider !== "generic" && (

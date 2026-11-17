@@ -12,6 +12,15 @@ import { normalizePrompt, promptState, isTerminalResponse } from "./cli-screen";
 import type { CliStatus } from "../src/types";
 import type { CliReceipt } from "./cli-protocol";
 
+/** Providers whose completion is inferred from the screen, with no hook to call. */
+const SCREEN_ONLY = ["generic", "opencode", "freebuff"];
+/**
+ * Provider failures are terminal for a delivery. Leaving one as a draft (as
+ * opencode does, keeping the failed prompt in its box) strands the task.
+ */
+const PROVIDER_FAILURE =
+  /insufficient (?:balance|quota|credits)|out of credits|quota exceeded|payment required|rate limit(?:ed)?|too many requests|unauthorized|invalid api key|authentication (?:failed|required)/i;
+
 export async function runHost(dir: string, id: string) {
   const file = join(dir, "hosts", id + ".json"),
     config = readJSON(file);
@@ -40,7 +49,12 @@ export async function runHost(dir: string, id: string) {
       .map((r) => r.hookEventId)
       .filter(Boolean),
   );
-  let genericWasBusy = false;
+  const watchdogMs = Math.max(
+    500,
+    Number(process.env.TERMSANITY_CLI_WATCHDOG_MS) || 5 * 60 * 1000,
+  );
+  let genericWasBusy = false,
+    activePrompt = "";
   let active: CliReceipt | undefined,
     automation = false,
     seq = 0,
@@ -78,6 +92,14 @@ export async function runHost(dir: string, id: string) {
     atomicJSON(ledgerFile, receipts);
     broadcast({ type: "delivery.receipt", id, receipt });
   }
+  function viewport() {
+    if (!screen) return "";
+    const b = screen.buffer.active;
+    return Array.from(
+      { length: screen.rows },
+      (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) || "",
+    ).join("\n");
+  }
   function analyze() {
     let next: Pick<CliStatus, "state" | "detail">;
     if (exitCode !== undefined)
@@ -91,20 +113,15 @@ export async function runHost(dir: string, id: string) {
       next = { state: "busy", detail: "Submitting the queued prompt" };
     else {
       next = promptState(screen, config.launch, config.cliReadyPattern);
-      if (config.launch === "generic" && active?.phase === "submitted") {
+      // CLIs without hooks report completion by returning to their prompt.
+      if (SCREEN_ONLY.includes(config.launch) && active?.phase === "submitted") {
         if (next.state === "busy") genericWasBusy = true;
         if (
           genericWasBusy &&
           next.state === "ready" &&
           Date.now() - lastOutput >= 750
         ) {
-          const b = screen.buffer.active;
-          const result = Array.from(
-            { length: screen.rows },
-            (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) || "",
-          )
-            .join("\n")
-            .trim();
+          const result = viewport().trim();
           active = {
             ...active,
             phase: "completed",
@@ -116,6 +133,57 @@ export async function runHost(dir: string, id: string) {
           };
           saveReceipt(active);
           active = undefined;
+          activePrompt = "";
+        } else {
+          // A provider error on screen ends the turn even though the CLI keeps
+          // its input box occupied, which is what opencode does on failure.
+          // The submitted prompt is echoed above it, so ignore matches in it.
+          const failure = viewport()
+            .split("\n")
+            .map((line) => line.trim())
+            .map((line) => ({ line, hit: line.match(PROVIDER_FAILURE) }))
+            .find(
+              ({ hit }) =>
+                hit &&
+                !activePrompt.toLowerCase().includes(hit[0].toLowerCase()),
+            );
+          if (failure?.hit) {
+            // opencode draws its transcript in columns, so the matching row can
+            // also hold the prompt. Keep the provider's own words only.
+            const at = failure.hit.index ?? 0;
+            const reason = failure.line
+              .slice(at, at + 200)
+              .replace(/[┃│]/g, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+            active = {
+              ...active,
+              phase: "completed",
+              completedAt: new Date().toISOString(),
+              failed: true,
+              result: redact(reason).slice(0, 300),
+            };
+            saveReceipt(active);
+            active = undefined;
+            activePrompt = "";
+          } else if (
+            Date.now() - lastOutput > watchdogMs &&
+            next.state !== "attention" &&
+            next.state !== "ready"
+          ) {
+            // No hook can tell us the turn ended, so silence after submission
+            // becomes a reviewable delivery instead of a permanently running task.
+            active = {
+              ...active,
+              phase: "uncertain",
+              error: `No output from the agent CLI for ${Math.round(
+                (Date.now() - lastOutput) / 1000,
+              )}s after the prompt was submitted; review the terminal before retrying`,
+            };
+            saveReceipt(active);
+            active = undefined;
+            activePrompt = "";
+          }
         }
       }
       if (active?.phase === "submitted" && next.state !== "attention")
@@ -349,6 +417,7 @@ export async function runHost(dir: string, id: string) {
     if (!/^[a-f0-9-]{36}$/i.test(deliveryId))
       throw new Error("Invalid delivery ID");
     const text = normalizePrompt(msg.text);
+    activePrompt = text;
     const hash = createHash("sha256").update(text).digest("hex");
     if (receipts[deliveryId]) {
       if (receipts[deliveryId].hash !== hash)

@@ -1,6 +1,58 @@
 import { Terminal } from "@xterm/headless";
 import type { CliStatus } from "../src/types";
 
+/**
+ * opencode and Freebuff draw a boxed input area and park the terminal cursor on
+ * the frame instead of the text, so their prompt cannot be found by cursor
+ * position. They are read from the box itself.
+ */
+function boxPrompt(
+  screen: Terminal,
+  provider: "opencode" | "freebuff",
+): Pick<CliStatus, "state" | "detail"> | undefined {
+  const b = screen.buffer.active;
+  const lines = Array.from(
+    { length: screen.rows },
+    (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) || "",
+  );
+  // Version and login dialogs can sit above a long blank area, outside any
+  // short tail window, so they are matched against the whole visible screen.
+  if (
+    /update (?:now|available)\?|would you like to update|new version .*available/i.test(
+      lines.join("\n"),
+    )
+  )
+    return {
+      state: "attention",
+      detail: "The agent needs a choice or approval",
+    };
+  for (let y = lines.length - 1; y >= 0; y--) {
+    const text = lines[y];
+    let value: string;
+    if (provider === "opencode") {
+      const inner = text.match(/^\s*┃\s*(.*)$/);
+      // The model chooser also sits inside the box border.
+      if (!inner || !inner[1].trim() || /^Build\b/.test(inner[1].trim()))
+        continue;
+      value = inner[1];
+    } else {
+      if (!text.includes("▍")) continue;
+      value = text.replace(/[│╭╮╰╯▍]/g, "");
+    }
+    if (!screen.modes.bracketedPasteMode)
+      return {
+        state: "unknown",
+        detail: "Waiting for the CLI to enable bracketed paste",
+      };
+    if (
+      !value.trim() ||
+      /^(?:Ask anything|Enter a coding task or \/)/i.test(value.trim())
+    )
+      return { state: "ready", detail: "Waiting for a prompt" };
+    return { state: "draft", detail: "A prompt is already being edited" };
+  }
+}
+
 export function promptState(
   screen: Terminal,
   provider: string,
@@ -20,6 +72,10 @@ export function promptState(
     )
   )
     return { state: "busy", detail: "The agent is working" };
+  if (provider === "opencode" || provider === "freebuff") {
+    const box = boxPrompt(screen, provider);
+    if (box) return box;
+  }
   for (let y = last; y >= Math.max(0, last - 12); y--) {
     const line = b.getLine(b.viewportY + y);
     if (!line) continue;

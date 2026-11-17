@@ -44,6 +44,19 @@ function useUpdate({ notify, refresh }: Pick<Base, "notify" | "refresh">) {
 export function AppearanceSection({ data, notify, refresh }: Base) {
   const { busy, update } = useUpdate({ notify, refresh });
   const theme = data.settings.theme;
+  const [size, setSize] = useState(
+    String(data.settings.terminal.fontSize),
+  );
+  useEffect(
+    () => setSize(String(data.settings.terminal.fontSize)),
+    [data.settings.terminal.fontSize],
+  );
+  function commit() {
+    const next = Math.min(22, Math.max(8, Number(size) || 12.5));
+    setSize(String(next));
+    if (next !== data.settings.terminal.fontSize)
+      void update({ terminal: { fontSize: next } });
+  }
   return (
     <div className="settings-section">
       <h3>Appearance</h3>
@@ -68,9 +81,31 @@ export function AppearanceSection({ data, notify, refresh }: Base) {
           </button>
         ))}
       </div>
+      <div className="form-row">
+        <label className="field">
+          Terminal font size
+          <input
+            type="number"
+            min={8}
+            max={22}
+            step={0.5}
+            value={size}
+            disabled={busy}
+            onChange={(e) => setSize(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit();
+            }}
+          />
+          <small>
+            Ctrl + and Ctrl − zoom while a terminal is focused; Ctrl 0 returns
+            to the default.
+          </small>
+        </label>
+      </div>
       <p>
-        Light mode changes the whole shell, including dialogs and the search
-        pages. Agent terminal colors follow the CLI's own theme.
+        Light mode changes the whole shell, including dialogs, the search pages
+        and the terminal palette. Agent CLIs keep their own colors.
       </p>
     </div>
   );

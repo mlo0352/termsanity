@@ -1,4 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  execFileSync,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,6 +43,70 @@ export function codexCommand(): { command: string; args: string[] } {
   if (existsSync(js)) return { command: process.execPath, args: [js] };
   throw new Error(
     "Codex CLI is not installed. Install @openai/codex, sign in with codex login, then try again.",
+  );
+}
+function onPath(name: string) {
+  for (const base of (process.env.PATH || "").split(";"))
+    if (base && existsSync(join(base, name))) return join(base, name);
+}
+/**
+ * npm can be configured with a prefix outside %APPDATA%\\npm. That lookup only
+ * runs after the standard folder misses, because it starts npm itself.
+ */
+function npmPrefixModules(): string | undefined {
+  try {
+    const prefix = execFileSync(
+      process.env.ComSpec || "cmd.exe",
+      ["/c", "npm", "prefix", "-g"],
+      {
+        encoding: "utf8",
+        timeout: 4000,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
+    const modules = join(prefix, "node_modules");
+    if (prefix && existsSync(modules)) return modules;
+  } catch {}
+}
+function inNpmModules(relative: string): string | undefined {
+  const roots = [
+    ...(process.env.npm_config_prefix
+      ? [join(process.env.npm_config_prefix, "node_modules")]
+      : []),
+    join(process.env.APPDATA || "", "npm", "node_modules"),
+  ];
+  for (const root of roots) {
+    const candidate = join(root, relative);
+    if (existsSync(candidate)) return candidate;
+  }
+  if (process.env.npm_config_prefix) return;
+  const modules = npmPrefixModules();
+  if (modules) {
+    const candidate = join(modules, relative);
+    if (existsSync(candidate)) return candidate;
+  }
+}
+/** opencode ships a native binary; the npm shim is a shell script Windows cannot spawn. */
+export function opencodeCommand(): { command: string; args: string[] } {
+  for (const base of (process.env.PATH || "").split(";"))
+    if (existsSync(join(base, "opencode.exe")))
+      return { command: join(base, "opencode.exe"), args: [] };
+  const binary = inNpmModules(join("opencode-ai", "bin", "opencode.exe"));
+  if (binary) return { command: binary, args: [] };
+  throw new Error(
+    "opencode is not installed. Install it with npm install -g opencode-ai, then try again.",
+  );
+}
+/** The published package is a Node launcher, so it runs under this runtime. */
+export function freebuffCommand(): { command: string; args: string[] } {
+  const launcher = inNpmModules(join("freebuff", "index.js"));
+  if (launcher) return { command: process.execPath, args: [launcher] };
+  const shim = onPath("freebuff.cmd");
+  if (shim)
+    return { command: process.env.ComSpec || "cmd.exe", args: ["/c", shim] };
+  throw new Error(
+    "Freebuff is not installed. Install it with npm install -g freebuff, then try again.",
   );
 }
 export class CodexAdapter {

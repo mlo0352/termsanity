@@ -241,13 +241,11 @@ export default function Menubar({
         )}
       </div>
       <span className="spacer" />
-      <span className="menubar-hint">
-        {data.vault.configured
-          ? data.vault.unlocked
-            ? "History unlocked"
-            : "History locked"
-          : "Local only"}
-      </span>
+      {data.vault.configured && (
+        <span className="menubar-hint">
+          {data.vault.unlocked ? "History unlocked" : "History locked"}
+        </span>
+      )}
     </div>
   );
 }

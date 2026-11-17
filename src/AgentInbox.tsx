@@ -245,14 +245,16 @@ export default function AgentInbox({
               void pasteImage();
               return;
             }
-            if (e.ctrlKey && e.key === "Enter") {
-              e.preventDefault();
-              void submit();
-            }
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            // Shift+Enter stays a newline so multi-line prompts remain easy.
+            if (e.shiftKey) return;
+            e.preventDefault();
+            if (e.ctrlKey) void hold();
+            else void submit();
           }}
         />
         <button
-          title="Queue message (Ctrl+Enter)"
+          title="Send to the agent (Enter) · Ctrl+Enter holds it in the workspace"
           aria-label="Send message"
           disabled={!text.trim() || busy}
           onClick={() => void submit()}
@@ -283,7 +285,7 @@ export default function AgentInbox({
       <div className="compose-tools">
         <button
           className="hold-button"
-          title="Hold this prompt in the workspace until you are ready"
+          title="Hold this prompt in the workspace until you are ready (Ctrl+Enter)"
           disabled={!text.trim() || busy || uploading}
           onClick={() => void hold()}
         >
@@ -341,6 +343,22 @@ export default function AgentInbox({
                   <GitCompare size={12} />
                   Review changes
                 </button>
+                {d.status === "delivered" && (
+                  <button
+                    title="Use this when the CLI never reported a response, so the task can be retried"
+                    onClick={() =>
+                      void rpc("delivery.review", { id: d.id })
+                        .then(() =>
+                          notify(
+                            "Marked for review. Check the terminal, then retry.",
+                          ),
+                        )
+                        .catch((e) => notify(e.message))
+                    }
+                  >
+                    Mark for review
+                  </button>
+                )}
                 {["uncertain", "failed"].includes(d.status) && (
                   <button
                     onClick={() =>
