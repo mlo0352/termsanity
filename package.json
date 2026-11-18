@@ -9,7 +9,7 @@
     "build": "npm run icons && tsc --noEmit && vite build && node scripts/build-service.mjs",
     "icons": "tauri icon app-icon.svg",
     "desktop": "tauri dev",
-    "dist": "tauri build",
+    "dist": "node scripts/desktop-build.mjs",
     "service": "node runtime/service.cjs",
     "test": "node --test tests/*.test.mjs",
     "test:ui": "playwright test",

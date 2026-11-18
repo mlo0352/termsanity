@@ -8,4 +8,6 @@ playwright-report/
 .test-data/
 *.log
 TermSanity-Setup.exe
+TermSanity.exe
+TermSanity.exe.sha256
 ui-preview.png

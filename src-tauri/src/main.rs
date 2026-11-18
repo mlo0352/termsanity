@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(debug_assertions))]
+static RUNTIME_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime.zip"));
 
 fn data_dir() -> PathBuf {
     std::env::var_os("TERMSANITY_DATA")
@@ -18,25 +20,54 @@ fn data_dir() -> PathBuf {
             PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("TermSanity")
         })
 }
-fn runtime(app: &tauri::AppHandle) -> PathBuf {
-    let path = if cfg!(debug_assertions) {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("runtime")
-    } else {
-        app.path().resource_dir().unwrap().join("runtime")
-    };
-    // Node 22 realpath cannot load a main script using the Win32 extended path prefix.
-    #[cfg(windows)]
-    if let Some(value) = path.to_str() {
-        if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
-            return PathBuf::from(format!(r"\\{}", unc));
-        }
-        return PathBuf::from(value.strip_prefix(r"\\?\").unwrap_or(value));
+#[cfg(debug_assertions)]
+fn runtime(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("runtime"))
+}
+
+#[cfg(not(debug_assertions))]
+fn runtime(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let base = data_dir().join("runtime");
+    let target = base.join(env!("TERMSANITY_RUNTIME_ID"));
+    if target.join(".ready").is_file() {
+        return Ok(target);
     }
-    #[allow(unreachable_code)]
-    path
+    fs::create_dir_all(&base)
+        .map_err(|e| format!("Could not prepare TermSanity's runtime folder: {e}"))?;
+    let temp = base.join(format!(
+        ".{}-{}",
+        env!("TERMSANITY_RUNTIME_ID"),
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)
+        .map_err(|e| format!("Could not create TermSanity's runtime folder: {e}"))?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(RUNTIME_ZIP))
+        .map_err(|e| format!("Could not read the embedded TermSanity runtime: {e}"))?;
+    archive
+        .extract(&temp)
+        .map_err(|e| format!("Could not unpack TermSanity's runtime: {e}"))?;
+    fs::write(temp.join(".ready"), b"ok")
+        .map_err(|e| format!("Could not finish TermSanity's runtime: {e}"))?;
+    if target.exists() {
+        if target.join(".ready").is_file() {
+            let _ = fs::remove_dir_all(&temp);
+            return Ok(target);
+        }
+        fs::remove_dir_all(&target)
+            .map_err(|e| format!("Could not replace TermSanity's runtime: {e}"))?;
+    }
+    match fs::rename(&temp, &target) {
+        Ok(()) => Ok(target),
+        Err(_) if target.join(".ready").is_file() => {
+            let _ = fs::remove_dir_all(&temp);
+            Ok(target)
+        }
+        Err(error) => Err(format!("Could not activate TermSanity's runtime: {error}")),
+    }
 }
 fn healthy(v: &serde_json::Value) -> bool {
     let Some(port) = v["port"].as_u64() else {
@@ -60,7 +91,7 @@ fn healthy(v: &serde_json::Value) -> bool {
     false
 }
 fn launch_service(app: &tauri::AppHandle) -> Result<(), String> {
-    let root = runtime(app);
+    let root = runtime(app)?;
     let dir = data_dir();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let log = fs::OpenOptions::new()
@@ -192,13 +223,19 @@ fn open_external(url: String) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn window_identity(window:tauri::WebviewWindow)->Result<serde_json::Value,String>{
- #[cfg(windows)] let handle=window.hwnd().map_err(|e|e.to_string())?.0 as usize as u64;
- #[cfg(not(windows))] let handle=0u64;
- Ok(serde_json::json!({"id":window.label(),"pid":std::process::id(),"handle":handle}))
+fn window_identity(window: tauri::WebviewWindow) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as usize as u64;
+    #[cfg(not(windows))]
+    let handle = 0u64;
+    Ok(serde_json::json!({"id":window.label(),"pid":std::process::id(),"handle":handle}))
 }
 #[tauri::command]
-fn focus_self(window:tauri::WebviewWindow)->Result<(),String>{window.show().map_err(|e|e.to_string())?;window.unminimize().map_err(|e|e.to_string())?;window.set_focus().map_err(|e|e.to_string())}
+fn focus_self(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.show().map_err(|e| e.to_string())?;
+    window.unminimize().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())
+}
 #[tauri::command]
 fn autostart_status() -> bool {
     #[cfg(windows)]
@@ -230,7 +267,7 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
         let mut c = Command::new("reg.exe");
         let path = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
         if enabled {
-            let root = runtime(&app);
+            let root = runtime(&app)?;
             let cmd = format!(
                 "\"{}\" \"{}\" --supervisor --data \"{}\"",
                 root.join("node.exe").display(),

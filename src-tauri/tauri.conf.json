@@ -37,9 +37,6 @@
       "icons/128x128.png",
       "icons/icon.ico"
     ],
-    "resources": {
-      "../runtime/": "runtime/"
-    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

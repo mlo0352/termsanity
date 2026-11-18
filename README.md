@@ -4,7 +4,7 @@ A Windows terminal workspace with independently running terminals, flexible spli
 
 ## Run
 
-Use `TermSanity-Setup.exe` (also built at `src-tauri/target/release/bundle/nsis/TermSanity_0.1.6_x64-setup.exe`), or double-click `Launch TermSanity.cmd`. The installer bundles Node and the native ConPTY bindings. Windows 11 and WebView2 are required; the installer handles a missing WebView2 runtime.
+Download the latest portable **TermSanity.exe** from [Releases](https://github.com/mlo0352/termsanity/releases/latest) and run it. There is no installer; Node and the native ConPTY bindings are embedded in the executable. Windows 11 and WebView2 are required.
 
 Open a project from **+** beside Projects and choose its working directory, then pick the first tool. Each project has its own durable workspace. Right-click a project for its tool menu, or to duplicate or delete it.
 
@@ -61,7 +61,7 @@ Requires Node 22.13+ (tested with 22.22.3), Rust, Visual Studio C++ build tools,
 npm ci
 npm run desktop          # native app + Vite + independent service
 npm run dev              # browser development harness
-npm run dist             # production NSIS installer
+npm run dist             # portable Windows executable
 ```
 
 ```powershell
@@ -75,7 +75,7 @@ node tests/native-smoke.mjs
 
 `TERMSANITY_DATA` selects an isolated data directory; `TERMSANITY_ROOT` sets the initial project's root. Tests use `.test-data`. `tests/real-cli-smoke.mjs` is an opt-in read-only model turn through the installed Codex CLI and requires a trusted test folder and signed-in account; `tests/real-cli-launch.mjs <opencode|freebuff>` drives either TUI through the service the same way. See [validation](docs/validation.md).
 
-`app-icon.svg` is the shared source for the frontend mark, Windows taskbar/window icon, tray, and installer. Production builds regenerate the native PNG/ICO assets from this SVG.
+`app-icon.svg` is the shared source for the frontend mark, Windows taskbar/window icon, and tray. Production builds regenerate the native PNG/ICO assets from this SVG.
 
 ## Implementation and limits
 
