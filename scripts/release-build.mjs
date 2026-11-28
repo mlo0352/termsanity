@@ -50,9 +50,12 @@ const check = (name, fn) => {
   checks.push({ name, status: "passed", milliseconds: Date.now() - at });
 };
 check("version/type check", () => node(npm, ["run", "check"]));
-node(npm, ["run", "dist"]);
+// Exercise service/browser behavior before the costly native compilation.
+// The final native build rebuilds this same committed frontend/runtime.
+node(npm, ["run", "build"]);
 check("service tests", () => node(npm, ["test"]));
 check("UI tests", () => node(npm, ["run", "test:ui"]));
+node(npm, ["run", "dist"]);
 check("Rust tests", () =>
   run("cargo", [
     "test",
