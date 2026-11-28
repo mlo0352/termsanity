@@ -127,6 +127,8 @@ node("node_modules/@tauri-apps/cli/tauri.js", [
   "--ci",
 ]);
 const installer = `TermSanity_${version}_x64-setup.exe`;
+// Vite clears dist during both frontend builds. Stage only after bundling.
+mkdirSync(out, { recursive: true });
 copyFileSync("TermSanity.exe", join(out, "TermSanity.exe"));
 copyFileSync(
   join("src-tauri/target/release/bundle/nsis", installer),

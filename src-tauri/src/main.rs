@@ -251,10 +251,12 @@ fn startup_lock() -> Result<StartupGuard, String> {
 }
 fn startup_log(message: &str) {
     use std::io::Write;
+    let dir = data_dir();
+    let _ = fs::create_dir_all(&dir);
     if let Ok(mut file) = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(data_dir().join("startup.log"))
+        .open(dir.join("startup.log"))
     {
         let _ = writeln!(file, "{message}");
     }
