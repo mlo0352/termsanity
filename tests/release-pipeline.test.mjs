@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, createHash } from "node:crypto";
 import { verifySignature } from "../scripts/verify-signature.mjs";
 import { requiredChecks } from "../scripts/release-common.mjs";
+import { verifyAssetInventory } from "../scripts/release-verify.mjs";
 import { readFileSync } from "node:fs";
 import YAML from "yaml";
 function fixture(version = "0.2.14") {
@@ -40,6 +41,22 @@ function fixture(version = "0.2.14") {
     ),
   };
 }
+test("draft publication rejects extra private assets and missing verified files", () => {
+  const files = ["TermSanity.exe", "TermSanity.exe.sig"];
+  assert.doesNotThrow(() => verifyAssetInventory([...files].reverse(), files));
+  assert.throws(
+    () => verifyAssetInventory([...files, "workspace.sqlite"], files),
+    /unverified assets/,
+  );
+  assert.throws(
+    () => verifyAssetInventory([files[0]], files),
+    /unverified assets/,
+  );
+  assert.throws(
+    () => verifyAssetInventory([files[0], files[0]], files),
+    /unverified assets/,
+  );
+});
 test("release verification authenticates bytes, trusted version and pinned key", () => {
   const f = fixture();
   assert.equal(

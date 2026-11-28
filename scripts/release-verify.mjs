@@ -5,6 +5,17 @@ import { pathToFileURL } from "node:url";
 import { verifySignature } from "./verify-signature.mjs";
 import { GITHUB_RELEASES } from "./release-tools.mjs";
 import { requiredChecks } from "./release-common.mjs";
+export function verifyAssetInventory(actual, expected) {
+  const allowed = new Set(expected);
+  if (
+    actual.length !== allowed.size ||
+    new Set(actual).size !== actual.length ||
+    actual.some((name) => !allowed.has(name))
+  )
+    throw Error(
+      "The draft contains missing or unverified assets. It remains unpublished.",
+    );
+}
 export function verifyRelease(folder, expected, publicKey) {
   const read = (name) => readFileSync(resolve(folder, name));
   const receipt = JSON.parse(read("provenance.json")),

@@ -81,11 +81,15 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const original = WebSocket.prototype.send;
     (window as any).__sizes = [];
+    (window as any).__lastSizeAt = performance.now();
     (window as any).__subscriptions = 0;
     WebSocket.prototype.send = function (data: any) {
       try {
         const m = JSON.parse(data);
-        if (m.type === "resize") (window as any).__sizes.push(m);
+        if (m.type === "resize") {
+          (window as any).__sizes.push(m);
+          (window as any).__lastSizeAt = performance.now();
+        }
         if (m.type === "subscribe") (window as any).__subscriptions++;
       } catch {}
       return original.call(this, data);
@@ -106,7 +110,12 @@ test("clicks do not resize a terminal, a drag burst sends its final size once, a
   await expect
     .poll(() => terminal.innerText(), { timeout: 15000 })
     .toContain("READY FOR RESIZE");
-  await page.waitForTimeout(350);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect
+    .poll(() =>
+      page.evaluate(() => performance.now() - (window as any).__lastSizeAt),
+    )
+    .toBeGreaterThan(600);
   await page.evaluate(() => {
     (window as any).__sizes = [];
     (window as any).__subscriptions = 0;

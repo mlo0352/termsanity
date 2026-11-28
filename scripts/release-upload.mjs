@@ -2,7 +2,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { pkg, source, stage, run, capture, repo } from "./release-common.mjs";
-import { verifyRelease } from "./release-verify.mjs";
+import { verifyRelease, verifyAssetInventory } from "./release-verify.mjs";
 const version = pkg().version,
   tag = "v" + version,
   commit = source(),
@@ -61,6 +61,13 @@ run("gh", [
   "--clobber",
   ...verified.files.map((name) => join(folder, name)),
 ]);
+const assets = JSON.parse(
+  capture("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"]),
+).assets;
+verifyAssetInventory(
+  assets.map((asset) => asset.name),
+  verified.files,
+);
 const downloaded = resolve(
   ".test-data",
   "verify-github-" + version + "-" + randomUUID(),

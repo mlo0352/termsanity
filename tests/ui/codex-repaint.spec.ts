@@ -86,7 +86,12 @@ test("real inline Codex history rebuild paints atomically and keeps its exact pr
         data: "Give the controlled test reply. Do not use tools.",
       }),
     );
-    await delay(250);
+    // Wait for the native editor to process the paste before pressing Enter.
+    await until(
+      async () =>
+        (await s.rpc("snapshot")).sessions.find((v: any) => v.id === session.id)
+          ?.cli?.state === "draft",
+    );
     socket.send(JSON.stringify({ type: "input", data: "\r" }));
     await until(
       async () =>
