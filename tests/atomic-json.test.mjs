@@ -25,7 +25,7 @@ test("a transient Windows sharing lock does not crash an atomic checkpoint or re
   atomicJSON(file, { old: true });
   await writeFile(
     script,
-    "$ErrorActionPreference='Stop'\n$taskFile=[IO.File]::Open($env:TERMSANITY_LOCK_FILE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)\ntry{[IO.File]::WriteAllText($env:TERMSANITY_LOCK_READY,'ready');Start-Sleep -Milliseconds 200}finally{$taskFile.Dispose()}\n",
+    "$ErrorActionPreference='Stop'\n$taskFile=[IO.File]::Open($env:TERMSANITY_LOCK_FILE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)\ntry{[Console]::WriteLine('locked '+[DateTime]::UtcNow.ToString('O'));[IO.File]::WriteAllText($env:TERMSANITY_LOCK_READY,'ready');[Threading.Thread]::Sleep(200)}finally{$taskFile.Dispose();[Console]::WriteLine('released '+[DateTime]::UtcNow.ToString('O'))}\n",
   );
   const log = await open(join(root, "lock.log"), "a");
   const child = spawn(

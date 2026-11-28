@@ -12,11 +12,9 @@ Cleanup considers only versioned ready runtime caches and receipt-marked binary 
 
 ## Publish the next version
 
-From the reviewed main branch:
+From the reviewed main branch, run `npm run release:version -- <next-version>` with a semantic version higher than `package.json`. Edit `docs/releases/<next-version>.md`, then review and commit the source changes. Publish with:
 
 ```powershell
-npm run release:version -- 0.2.15
-# Edit docs/releases/0.2.15.md, then review and commit the source changes.
 npm run release:publish
 ```
 
