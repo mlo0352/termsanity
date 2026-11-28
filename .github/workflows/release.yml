@@ -37,6 +37,9 @@ jobs:
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           workspaces: src-tauri -> target
+          cache-on-failure: true
+      - name: Verify the WebView2 application runtime
+        run: ./scripts/Ensure-CiWebView2.ps1
       - run: npm ci
       - run: npx playwright install chromium
       - name: Install pinned CLI for isolated loopback-only fixtures
@@ -64,7 +67,8 @@ jobs:
             test-results/
             .test-data/native-*/verification.json
             .test-data/native-*/failure.png
-            .test-data/native-*/data/startup.log
+            .test-data/native-*/**/startup.log
+            .test-data/native-*/desktop.log
             .test-data/recovery-*/test.log
             .test-data/atomic-json-*/lock.log
             .test-data/ui-real-repaint-*/hosts/*.log

@@ -48,6 +48,8 @@ const check = (name, fn) => {
   console.log("\nChecking " + name);
   fn();
   checks.push({ name, status: "passed", milliseconds: Date.now() - at });
+  if (process.env.GITHUB_ACTIONS === "true")
+    console.log("::notice title=TermSanity validation::" + name + " passed");
 };
 check("version/type check", () => node(npm, ["run", "check"]));
 // Exercise service/browser behavior before the costly native compilation.

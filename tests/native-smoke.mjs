@@ -1,7 +1,7 @@
 import { requireGuiIsolation } from "./gui-isolation.mjs";
 requireGuiIsolation();
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, open } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -37,6 +37,7 @@ async function until(fn, ms = 30000) {
 }
 let app, browser, creds;
 async function launch() {
+  const log = await open(join(dir, "desktop.log"), "a");
   app = spawn(binary, [], {
     windowsHide: true,
     env: {
@@ -47,9 +48,12 @@ async function launch() {
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
         "--remote-debugging-port=" + debugPort,
     },
-    stdio: "ignore",
+    stdio: ["ignore", log.fd, log.fd],
   });
+  await log.close();
   await until(async () => {
+    if (app.exitCode !== null)
+      throw Error("Packaged UI exited " + app.exitCode + ". Check desktop.log and startup.log.");
     const r = await fetch("http://127.0.0.1:" + debugPort + "/json/version");
     return r.ok;
   });

@@ -509,6 +509,11 @@ fn update_channel(app: tauri::AppHandle) -> serde_json::Value {
     serde_json::json!({"version":app.package_info().version.to_string(),"configured":configured,"endpoint":updater.and_then(|v|v.get("endpoints")).and_then(|v|v.get(0))})
 }
 fn main() {
+    let default_panic = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        startup_log(&format!("Desktop failure: {info}"));
+        default_panic(info);
+    }));
     if std::env::args_os().any(|arg| arg == "--background") {
         match managed_install() {
             Ok(Some(target)) => {
@@ -530,7 +535,7 @@ fn main() {
         }
         return;
     }
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -600,6 +605,9 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("TermSanity desktop failed");
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        startup_log(&format!("Could not start the desktop UI: {error}"));
+        std::process::exit(1);
+    }
 }
