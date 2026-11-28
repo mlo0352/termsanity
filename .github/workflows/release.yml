@@ -67,6 +67,7 @@ jobs:
             .test-data/native-*/data/startup.log
             .test-data/recovery-*/test.log
             .test-data/atomic-json-*/lock.log
+            .test-data/ui-real-repaint-*/hosts/*.log
           retention-days: 7
 
   publish:

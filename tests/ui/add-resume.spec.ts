@@ -172,6 +172,9 @@ test("resume lines identify the provider and switching to an unsupported provide
   page,
 }) => {
   const dialog = await openAgent(page);
+  await expect(
+    dialog.getByRole("checkbox", { name: "Start after adding" }),
+  ).toBeEnabled();
   await dialog.getByRole("checkbox", { name: "Start after adding" }).uncheck();
   await dialog.getByRole("checkbox", { name: "Resume existing chat" }).check();
   await paste(
@@ -202,6 +205,9 @@ test("adding immediately after paste waits for local chat details instead of sav
   page,
 }) => {
   const dialog = await openAgent(page);
+  await expect(
+    dialog.getByRole("checkbox", { name: "Start after adding" }),
+  ).toBeEnabled();
   await dialog.getByRole("checkbox", { name: "Start after adding" }).uncheck();
   await dialog.getByRole("checkbox", { name: "Resume existing chat" }).check();
   let release: () => void;

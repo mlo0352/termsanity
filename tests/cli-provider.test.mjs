@@ -107,11 +107,14 @@ test(
           env: { OPENCODE_DISABLE_AUTOUPDATE: "1" },
         },
       );
-      assert.deepEqual(launch.cliLaunch({ launch: "freebuff" }, host, "epoch"), {
-        command: process.execPath,
-        args: [npmFreebuff],
-        env: {},
-      });
+      assert.deepEqual(
+        launch.cliLaunch({ launch: "freebuff" }, host, "epoch"),
+        {
+          command: process.execPath,
+          args: [npmFreebuff],
+          env: {},
+        },
+      );
       // A custom npm prefix is honored when the standard folder is empty.
       const prefix = join(root, "custom-prefix");
       const prefixedOpencode = join(
@@ -127,10 +130,20 @@ test(
         "freebuff",
         "index.js",
       );
+      const prefixedCodex = join(
+        prefix,
+        "node_modules",
+        "@openai",
+        "codex",
+        "bin",
+        "codex.js",
+      );
       await mkdir(dirname(prefixedOpencode), { recursive: true });
       await mkdir(dirname(prefixedFreebuff), { recursive: true });
+      await mkdir(dirname(prefixedCodex), { recursive: true });
       await writeFile(prefixedOpencode, "");
       await writeFile(prefixedFreebuff, "// launcher");
+      await writeFile(prefixedCodex, "// launcher");
       process.env.APPDATA = join(root, "missing");
       process.env.PATH = "";
       process.env.npm_config_prefix = prefix;
@@ -139,10 +152,24 @@ test(
         command: process.execPath,
         args: [prefixedFreebuff],
       });
+      assert.deepEqual(provider.codexCommand(), {
+        command: process.execPath,
+        args: [prefixedCodex],
+      });
       // Without any install, the error names the command to run.
       process.env.npm_config_prefix = join(root, "empty-prefix");
-      assert.throws(() => provider.opencodeCommand(), /npm install -g opencode-ai/);
-      assert.throws(() => provider.freebuffCommand(), /npm install -g freebuff/);
+      assert.throws(
+        () => provider.opencodeCommand(),
+        /npm install -g opencode-ai/,
+      );
+      assert.throws(
+        () => provider.freebuffCommand(),
+        /npm install -g freebuff/,
+      );
+      assert.throws(
+        () => provider.codexCommand(),
+        /Codex CLI is not installed/,
+      );
       assert.throws(
         () => launch.cliLaunch({ launch: "opencode" }, host, "epoch"),
         /opencode is not installed/,

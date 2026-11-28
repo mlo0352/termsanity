@@ -43,6 +43,8 @@ export function codexCommand(): { command: string; args: string[] } {
     if (existsSync(binary)) return { command: binary, args: [] };
   }
   if (existsSync(js)) return { command: process.execPath, args: [js] };
+  const prefixed = inNpmModules(join("@openai", "codex", "bin", "codex.js"));
+  if (prefixed) return { command: process.execPath, args: [prefixed] };
   throw new Error(
     "Codex CLI is not installed. Install @openai/codex, sign in with codex login, then try again.",
   );

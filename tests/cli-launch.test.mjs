@@ -21,6 +21,40 @@ const { cliLaunch, openCodeMcpConfig } = await import(
 const { opencodeCommand } = await import(
   pathToFileURL(resolve(".test-data/cli-mcp-api/provider.mjs"))
 );
+test(
+  "a missing CLI records its actual startup error instead of timing out",
+  { timeout: 15000 },
+  async (t) => {
+    const missing = resolve(".test-data", "missing-cli-prefix");
+    const s = await toolingService(t, "missing-cli-launch", undefined, {
+      APPDATA: missing,
+      PATH: "",
+      npm_config_prefix: missing,
+    });
+    const project = await s.rpc("project.create", {
+      name: "Missing CLI",
+      root: s.dir,
+    });
+    const session = await s.rpc("session.create", {
+      projectId: project.id,
+      title: "Missing Codex",
+      provider: "codex",
+      adapter: "cli",
+      executable: process.execPath,
+      args: [],
+      cwd: s.dir,
+    });
+    await assert.rejects(
+      s.rpc("session.launchAgent", { id: session.id }),
+      /Codex CLI is not installed/,
+    );
+    const failed = (await s.rpc("snapshot")).sessions.find(
+      (v) => v.id === session.id,
+    );
+    assert.equal(failed.state, "error");
+    assert.match(failed.error, /Codex CLI is not installed/);
+  },
+);
 test("OpenCode v1/v2 configuration uses the actual schema, env token references and isolated host files; Freebuff reports its real limit", async (t) => {
   const s = await toolingService(t, "cli-config"),
     host = join(s.dir, "host.json"),

@@ -447,26 +447,26 @@ export async function runHost(dir: string, id: string) {
   let executable = config.executable,
     args = config.args || [],
     launchEnv: Record<string, string> = {};
-  if (isCli) {
-    const launch = cliLaunch(config, file, epoch);
-    executable = launch.command;
-    args = launch.args;
-    launchEnv = launch.env || {};
-    config.tools = launch.tools;
-  } else if (
-    /(?:pwsh|powershell)(?:\.exe)?$/i.test(executable) &&
-    args.length === 0
-  ) {
-    const script = `$global:TermSanityPrompt = $function:prompt; function global:prompt { $p = (Get-Location).ProviderPath; [Console]::Write(([char]27).ToString() + ']7;file://localhost/' + ($p -replace '\\\\','/') + [char]7); if ($global:TermSanityPrompt) { & $global:TermSanityPrompt } else { 'PS ' + $p + '> ' } }`;
-    args = [
-      "-NoLogo",
-      "-NoExit",
-      "-EncodedCommand",
-      Buffer.from(script, "utf16le").toString("base64"),
-    ];
-  }
   let term: pty.IPty;
   try {
+    if (isCli) {
+      const launch = cliLaunch(config, file, epoch);
+      executable = launch.command;
+      args = launch.args;
+      launchEnv = launch.env || {};
+      config.tools = launch.tools;
+    } else if (
+      /(?:pwsh|powershell)(?:\.exe)?$/i.test(executable) &&
+      args.length === 0
+    ) {
+      const script = `$global:TermSanityPrompt = $function:prompt; function global:prompt { $p = (Get-Location).ProviderPath; [Console]::Write(([char]27).ToString() + ']7;file://localhost/' + ($p -replace '\\\\','/') + [char]7); if ($global:TermSanityPrompt) { & $global:TermSanityPrompt } else { 'PS ' + $p + '> ' } }`;
+      args = [
+        "-NoLogo",
+        "-NoExit",
+        "-EncodedCommand",
+        Buffer.from(script, "utf16le").toString("base64"),
+      ];
+    }
     term = pty.spawn(executable, args, {
       name: "xterm-256color",
       cols: 100,

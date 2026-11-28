@@ -163,8 +163,11 @@ export default function App() {
     ),
     [page, setPage] = useState("workspace"),
     [sidebar, setSidebar] = useState(() => {
-      try { return localStorage.getItem("termsanity.sidebar") !== "hidden"; }
-      catch { return true; }
+      try {
+        return localStorage.getItem("termsanity.sidebar") !== "hidden";
+      } catch {
+        return true;
+      }
     }),
     [focused, setFocused] = useState(""),
     [maximized, setMaximized] = useState(""),
@@ -205,8 +208,12 @@ export default function App() {
     requestAnimationFrame(() => sidebarToggle.current?.focus());
   }, []);
   useEffect(() => {
-    try { localStorage.setItem("termsanity.sidebar", sidebar ? "visible" : "hidden"); }
-    catch {}
+    try {
+      localStorage.setItem(
+        "termsanity.sidebar",
+        sidebar ? "visible" : "hidden",
+      );
+    } catch {}
   }, [sidebar]);
   useEffect(() => {
     if (!toast) return;
@@ -1514,7 +1521,11 @@ export default function App() {
               title={sidebar ? "Hide project sidebar" : "Show project sidebar"}
               onClick={toggleSidebar}
             >
-              {sidebar ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+              {sidebar ? (
+                <PanelLeftClose size={16} />
+              ) : (
+                <PanelLeftOpen size={16} />
+              )}
             </button>
             <h1 title={project?.name}>{project?.name || "TermSanity"}</h1>
             <span className="spacer" />
@@ -2146,13 +2157,13 @@ function Dialog(props: DialogProps) {
   const launchPreference = useRef<boolean | undefined>(undefined);
   const initialRoot = useRef(root);
   const canResume = kind === "agent" && resumeProviders.includes(provider);
-  const resumeChoice = canResume && resumeExisting
-    ? parseResumeInput(provider, resumeText)
-    : {};
+  const resumeChoice =
+    canResume && resumeExisting ? parseResumeInput(provider, resumeText) : {};
   const resumeError = resumeTouched ? resumeChoice.error : undefined;
-  const matchedTitle = resumeMatch?.nativeId === resumeChoice.nativeId
-    ? resumeMatch?.title
-    : undefined;
+  const matchedTitle =
+    resumeMatch?.nativeId === resumeChoice.nativeId
+      ? resumeMatch?.title
+      : undefined;
   function toggleResume(enabled: boolean) {
     setResumeExisting(enabled);
     setResumeTouched(false);
@@ -2185,15 +2196,18 @@ function Dialog(props: DialogProps) {
     let disposed = false;
     const timer = setTimeout(() => {
       void rpc<{ nativeId: string; title?: string; cwd?: string }>(
-        "session.resolveResume", { provider, input: resumeChoice.nativeId },
-      ).then((result) => {
-        if (disposed) return;
-        setResumeMatch(result);
-        if (!resumeEdits.current.name)
-          setName(result.title?.slice(0, 120) || "");
-        if (!resumeEdits.current.root)
-          setRoot(result.cwd || initialRoot.current);
-      }).catch(() => {});
+        "session.resolveResume",
+        { provider, input: resumeChoice.nativeId },
+      )
+        .then((result) => {
+          if (disposed) return;
+          setResumeMatch(result);
+          if (!resumeEdits.current.name)
+            setName(result.title?.slice(0, 120) || "");
+          if (!resumeEdits.current.root)
+            setRoot(result.cwd || initialRoot.current);
+        })
+        .catch(() => {});
     }, 150);
     return () => {
       disposed = true;
@@ -2221,13 +2235,16 @@ function Dialog(props: DialogProps) {
       setSetup(null);
       return;
     }
+    setSetup(null);
     let disposed = false;
     void rpc<SetupReport>("setup.inspect", { projectId: project.id })
       .then((value) => {
         if (disposed) return;
         setSetup(value);
-        setLaunchNow(launchPreference.current ??
-          (value.checks.find((c) => c.id === provider)?.status === "ready"));
+        setLaunchNow(
+          launchPreference.current ??
+            value.checks.find((c) => c.id === provider)?.status === "ready",
+        );
       })
       .catch((e) => {
         if (!disposed) setError(e.message);
@@ -2383,20 +2400,26 @@ function Dialog(props: DialogProps) {
       (kind === "agent" && provider === "generic")
         ? argumentsArray(args, "Arguments")
         : [];
-    const resume = canResume && resumeExisting ? resumeChoice.nativeId : undefined;
+    const resume =
+      canResume && resumeExisting ? resumeChoice.nativeId : undefined;
     if (canResume && resumeExisting && !resume)
       throw new Error(resumeChoice.error || "Paste a chat ID to resume.");
-    let workingRoot = root, displayName = name.trim();
+    let workingRoot = root,
+      displayName = name.trim();
     if (resume) {
       try {
         // A quick Add click can beat the background lookup. Resolve before
         // creating so the saved folder/name match the chat in that case too.
-        const match = resumeMatch?.nativeId === resume ? resumeMatch
-          : await rpc<{nativeId:string;title?:string;cwd?:string}>(
-              "session.resolveResume", {provider,input:resume},
-            );
+        const match =
+          resumeMatch?.nativeId === resume
+            ? resumeMatch
+            : await rpc<{ nativeId: string; title?: string; cwd?: string }>(
+                "session.resolveResume",
+                { provider, input: resume },
+              );
         if (!resumeEdits.current.root && match.cwd) workingRoot = match.cwd;
-        if (!resumeEdits.current.name && match.title) displayName = match.title.slice(0,120);
+        if (!resumeEdits.current.name && match.title)
+          displayName = match.title.slice(0, 120);
       } catch {}
     }
     const session = await rpc<Session>("session.create", {
@@ -2447,12 +2470,21 @@ function Dialog(props: DialogProps) {
     move: "Move tab",
   };
   const commands = [
-    ...(!focusMode ? [{
-      label: sidebarVisible ? "Hide project sidebar" : "Show project sidebar",
-      shortcut: "",
-      icon: sidebarVisible ? PanelLeftClose : PanelLeftOpen,
-      run: () => { close(); onSidebar(); },
-    }] : []),
+    ...(!focusMode
+      ? [
+          {
+            label: sidebarVisible
+              ? "Hide project sidebar"
+              : "Show project sidebar",
+            shortcut: "",
+            icon: sidebarVisible ? PanelLeftClose : PanelLeftOpen,
+            run: () => {
+              close();
+              onSidebar();
+            },
+          },
+        ]
+      : []),
     {
       label: fullscreen ? "Exit full screen" : "Enter full screen",
       shortcut: "F11",
@@ -2862,13 +2894,27 @@ function Dialog(props: DialogProps) {
                             onBlur={() => setResumeTouched(true)}
                             onPaste={(e) => {
                               e.preventDefault();
-                              updateResume(e.clipboardData.getData("text/plain"), true);
+                              updateResume(
+                                e.clipboardData.getData("text/plain"),
+                                true,
+                              );
                             }}
                           />
-                          <small id="add-resume-hint" className={resumeError ? "resume-input-error" : ""}>
-                            {resumeError || (matchedTitle ? (
-                              <><Check size={12} /><span title={matchedTitle}>{matchedTitle}</span></>
-                            ) : "You can paste the full terminal output, too.")}
+                          <small
+                            id="add-resume-hint"
+                            className={resumeError ? "resume-input-error" : ""}
+                          >
+                            {resumeError ||
+                              (matchedTitle ? (
+                                <>
+                                  <Check size={12} />
+                                  <span title={matchedTitle}>
+                                    {matchedTitle}
+                                  </span>
+                                </>
+                              ) : (
+                                "You can paste the full terminal output, too."
+                              ))}
                           </small>
                         </div>
                       )}
@@ -2880,12 +2926,16 @@ function Dialog(props: DialogProps) {
                         <input
                           type="checkbox"
                           checked={launchNow}
+                          disabled={!setup && provider !== "generic"}
                           onChange={(e) => {
                             launchPreference.current = e.target.checked;
                             setLaunchNow(e.target.checked);
                           }}
                         />
                         Start after adding
+                        {!setup && provider !== "generic" && (
+                          <small>Checking CLI…</small>
+                        )}
                       </label>
                       {setup?.checks.find((c) => c.id === provider)?.status ===
                         "missing" && (
@@ -3032,8 +3082,8 @@ function Dialog(props: DialogProps) {
                         {canResume && resumeExisting
                           ? "Continue the saved chat with your current delivery settings."
                           : adapter === "cli"
-                          ? `Launches ${provider === "generic" ? "your custom CLI" : provider} directly. Automatic delivery pastes and submits prompts one at a time. Switch to Manual CLI for approvals, login, or direct interaction; the process keeps running.`
-                          : "Codex must be installed and signed in. Starts paused. Orchestrated mode runs queued tasks, with command approvals sent back to you."}
+                            ? `Launches ${provider === "generic" ? "your custom CLI" : provider} directly. Automatic delivery pastes and submits prompts one at a time. Switch to Manual CLI for approvals, login, or direct interaction; the process keeps running.`
+                            : "Codex must be installed and signed in. Starts paused. Orchestrated mode runs queued tasks, with command approvals sent back to you."}
                       </span>
                     </div>
                   )}
@@ -3803,6 +3853,10 @@ function Dialog(props: DialogProps) {
                 className="primary"
                 disabled={
                   busy ||
+                  (kind === "agent" &&
+                    adapter === "cli" &&
+                    provider !== "generic" &&
+                    !setup) ||
                   (canResume && resumeExisting && !resumeChoice.nativeId) ||
                   (kind === "terminal" &&
                     profile !== "custom" &&
@@ -3817,7 +3871,7 @@ function Dialog(props: DialogProps) {
                   ? "Creating…"
                   : kind === "browser"
                     ? "Open browser"
-                    : kind === "agent" && !launchNow
+                    : kind === "agent" && adapter === "cli" && !launchNow
                       ? "Add planned agent"
                       : "Add " + (kind === "agent" ? "agent" : "tab")}
               </button>
