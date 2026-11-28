@@ -1,5 +1,6 @@
 import { requireGuiIsolation } from "./gui-isolation.mjs";
 requireGuiIsolation();
+import { nativeCdp, nativeCdpEnvironment } from "./native-cdp.mjs";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -33,6 +34,7 @@ const port = await new Promise((r) => {
   });
 });
 let app, browser, page;
+let restoreCdp = () => {};
 async function rpc(method, params = {}) {
   const c = JSON.parse(await readFile(join(s.dir, "service.json"), "utf8"));
   const res = await fetch(`http://127.0.0.1:${c.port}/rpc`, {
@@ -71,14 +73,18 @@ try {
       (await rpc("test.get", { id: run.id })).output,
     ),
   );
+  restoreCdp = nativeCdp(
+    resolve(process.argv[2] || "TermSanity.exe"),
+    port,
+    join(root, "webview"),
+  );
   app = spawn(resolve(process.argv[2] || "TermSanity.exe"), [], {
     windowsHide: true,
     stdio: "ignore",
     env: {
       ...process.env,
       TERMSANITY_DATA: s.dir,
-      WEBVIEW2_USER_DATA_FOLDER: join(root, "webview"),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
+      ...nativeCdpEnvironment(join(root, "webview"), port),
     },
   });
   await until(
@@ -153,6 +159,7 @@ try {
 } finally {
   if (app?.exitCode === null) app.kill();
   await browser?.close().catch(() => {});
+  restoreCdp();
   try {
     const snap = await rpc("snapshot");
     for (const session of snap.sessions)

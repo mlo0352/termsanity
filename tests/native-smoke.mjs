@@ -8,6 +8,7 @@ import { chromium } from "playwright";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { stripVTControlCharacters } from "node:util";
+import { nativeCdp, nativeCdpEnvironment } from "./native-cdp.mjs";
 const binary = resolve(
   process.argv[2] || "src-tauri/target/release/termsanity.exe",
 );
@@ -20,6 +21,7 @@ const debugPort = await new Promise((r) => {
   });
 });
 await mkdir(dir, { recursive: true });
+const restoreCdp = nativeCdp(binary, debugPort, join(dir, "webview"));
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 30000) {
   let last;
@@ -44,16 +46,18 @@ async function launch() {
       ...process.env,
       TERMSANITY_DATA: dir,
       TERMSANITY_ROOT: process.cwd(),
-      WEBVIEW2_USER_DATA_FOLDER: join(dir, "webview"),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        "--remote-debugging-port=" + debugPort,
+      ...nativeCdpEnvironment(join(dir, "webview"), debugPort),
     },
     stdio: ["ignore", log.fd, log.fd],
   });
   await log.close();
   await until(async () => {
     if (app.exitCode !== null)
-      throw Error("Packaged UI exited " + app.exitCode + ". Check desktop.log and startup.log.");
+      throw Error(
+        "Packaged UI exited " +
+          app.exitCode +
+          ". Check desktop.log and startup.log.",
+      );
     const r = await fetch("http://127.0.0.1:" + debugPort + "/json/version");
     return r.ok;
   });
@@ -320,6 +324,7 @@ try {
 } finally {
   if (app?.exitCode === null) app.kill();
   await browser?.close().catch(() => {});
+  restoreCdp();
   try {
     const s = await rpc("snapshot");
     for (const session of s.sessions)

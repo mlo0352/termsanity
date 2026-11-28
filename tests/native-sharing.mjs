@@ -17,6 +17,7 @@ import { createServer } from "node:net";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { until, delay } from "./tooling-helper.mjs";
+import { nativeCdp, nativeCdpEnvironment } from "./native-cdp.mjs";
 const root = resolve(".test-data", "native-sharing-" + randomUUID()),
   data = process.argv[3] ? resolve(process.argv[3]) : join(root, "data");
 await mkdir(root, { recursive: true });
@@ -31,6 +32,7 @@ const port = await new Promise((r) => {
   });
 });
 const profile = join(root, "empty-profile");
+const restoreCdp = nativeCdp(binary, port, join(root, "webview"));
 await mkdir(profile);
 const env = {
   ...process.env,
@@ -39,8 +41,7 @@ const env = {
   PATH: join(process.env.SystemRoot, "System32"),
   APPDATA: profile,
   CODEX_HOME: join(profile, ".codex"),
-  WEBVIEW2_USER_DATA_FOLDER: join(root, "webview"),
-  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
+  ...nativeCdpEnvironment(join(root, "webview"), port),
 };
 for (const name of Object.keys(env))
   if (/^npm_|^NODE_OPTIONS$/i.test(name)) delete env[name];
@@ -246,6 +247,7 @@ try {
 } finally {
   if (app?.exitCode === null) app.kill();
   await browser?.close().catch(() => {});
+  restoreCdp();
   try {
     const snap = await rpc("snapshot");
     for (const s of snap.sessions)

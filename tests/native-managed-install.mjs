@@ -16,6 +16,7 @@ import { createServer } from "node:net";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { until, delay } from "./tooling-helper.mjs";
+import { nativeCdp, nativeCdpEnvironment } from "./native-cdp.mjs";
 if (!process.argv[3])
   throw Error("Pass an older TermSanity.exe as the second argument.");
 const root = resolve(".test-data", "native-managed-" + randomUUID()),
@@ -45,7 +46,7 @@ const env = {
   TERMSANITY_DATA: data,
   TERMSANITY_ROOT: root,
   APPDATA: profile,
-  WEBVIEW2_USER_DATA_FOLDER: join(root, "webview"),
+  ...nativeCdpEnvironment(join(root, "webview"), null),
 };
 delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
 const shell = join(
@@ -79,6 +80,8 @@ ps(
   { menu, old: oldCopy },
 );
 let old, downloaded, app, browser, page;
+let restoreCdp = () => {};
+const restoreProfile = nativeCdp(installed, null, join(root, "webview"));
 async function creds() {
   return JSON.parse(await readFile(join(data, "service.json"), "utf8"));
 }
@@ -198,11 +201,12 @@ try {
       s.close(() => r(p));
     });
   });
+  restoreCdp = nativeCdp(installed, port, join(root, "webview"));
   app = spawn(installed, ["--managed", "--data", data], {
     cwd: data,
     env: {
       ...env,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
+      ...nativeCdpEnvironment(join(root, "webview"), port),
     },
     windowsHide: true,
     stdio: "ignore",
@@ -262,6 +266,8 @@ try {
   if (downloaded?.exitCode === null) downloaded.kill();
   if (app?.exitCode === null) app.kill();
   await browser?.close().catch(() => {});
+  restoreCdp();
+  restoreProfile();
   await closeManaged().catch(() => {});
   try {
     for (const s of (await rpc("snapshot")).sessions)
