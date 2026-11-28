@@ -5,6 +5,7 @@ let socket: WebSocket | undefined;
 let reconnect: ReturnType<typeof setTimeout> | undefined;
 let closed = false;
 let delay = 500;
+let generation = 0;
 const listeners = new Set<Listener>();
 const topics = new Map<string, number>();
 export const onMessage = (fn: Listener) => {
@@ -13,38 +14,126 @@ export const onMessage = (fn: Listener) => {
     listeners.delete(fn);
   };
 };
-const emit = (m: any) => listeners.forEach((l) => l(m));
+const emit = (m: any) =>
+  listeners.forEach((l) => {
+    try {
+      l(m);
+    } catch (e) {
+      console.error("A workspace event handler failed", e);
+    }
+  });
 async function bootstrap() {
-  credentials = isTauri()
-    ? await invoke("bootstrap")
-    : await (await fetch("/__bootstrap", { cache: "no-store" })).json();
-  if (!credentials?.port) throw new Error("The local service is starting.");
-  return credentials;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const pending = isTauri()
+      ? invoke("bootstrap")
+      : fetch("/__bootstrap", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(20000),
+        }).then((response) => response.json());
+    const value: any = await Promise.race([
+      Promise.resolve(pending),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                "The terminal service did not start in time. Retry connection.",
+              ),
+            ),
+          22000,
+        );
+      }),
+    ]);
+    if (
+      !Number.isInteger(value?.port) ||
+      value.port < 1 ||
+      value.port > 65535 ||
+      typeof value?.token !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(value.token)
+    )
+      throw new Error(
+        "The local service returned invalid connection details. Retry connection.",
+      );
+    return value;
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error));
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 export async function connect() {
   closed = false;
+  const attempt = ++generation;
+  if (reconnect) {
+    clearTimeout(reconnect);
+    reconnect = undefined;
+  }
+  const previous = socket;
+  socket = undefined;
+  previous?.close();
   try {
     const c = await bootstrap();
-    socket = new WebSocket(`ws://127.0.0.1:${c.port}`);
-    socket.onopen = () =>
-      socket?.send(JSON.stringify({ type: "auth", token: c.token }));
-    socket.onmessage = (e) => {
-      const m = JSON.parse(e.data);
+    if (attempt !== generation || closed) return;
+    credentials = c;
+    const current = new WebSocket(`ws://127.0.0.1:${c.port}`);
+    socket = current;
+    const timer = setTimeout(() => {
+      if (current === socket) current.close();
+    }, 8000);
+    current.onopen = () => {
+      if (current === socket)
+        current.send(JSON.stringify({ type: "auth", token: c.token }));
+    };
+    current.onmessage = (e) => {
+      if (current !== socket || attempt !== generation) return;
+      let m: any;
+      try {
+        m = JSON.parse(e.data);
+        if (
+          !m ||
+          typeof m !== "object" ||
+          Array.isArray(m) ||
+          typeof m.type !== "string"
+        )
+          throw new Error();
+      } catch {
+        clearTimeout(timer);
+        current.close();
+        return;
+      }
       if (m.type === "ready") {
+        clearTimeout(timer);
         delay = 500;
         topics.forEach((_, id) => send({ type: "subscribe", id }));
         emit({ type: "connection", connected: true });
       }
       emit(m);
     };
-    socket.onclose = () => retry();
-    socket.onerror = () => socket?.close();
+    current.onclose = () => {
+      clearTimeout(timer);
+      if (current !== socket || attempt !== generation) return;
+      socket = undefined;
+      retry();
+    };
+    current.onerror = () => current.close();
   } catch (e: any) {
+    if (attempt !== generation || closed) return;
     emit({ type: "connection", connected: false, message: e.message });
     retry();
   }
 }
+export function disconnect() {
+  closed = true;
+  generation++;
+  if (reconnect) clearTimeout(reconnect);
+  reconnect = undefined;
+  const previous = socket;
+  socket = undefined;
+  previous?.close();
+}
 function retry() {
+  credentials = undefined;
   emit({ type: "connection", connected: false });
   if (!closed && !reconnect)
     reconnect = setTimeout(
@@ -76,19 +165,41 @@ export async function rpc<T = any>(
   params: any = {},
 ): Promise<T> {
   const c = credentials || (await bootstrap());
-  const res = await fetch(`http://127.0.0.1:${c.port}/rpc`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${c.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ method, params }),
-    signal: AbortSignal.timeout(20000),
-  });
-  const body = await res.json();
+  let res: Response;
+  try {
+    res = await fetch(`http://127.0.0.1:${c.port}/rpc`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${c.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ method, params }),
+      signal: AbortSignal.timeout(method === "tab.move" ? 600000 : 20000),
+    });
+  } catch {
+    throw new Error(
+      "The service did not respond. Wait for reconnection, then retry the action.",
+    );
+  }
+  if (res.status === 401) {
+    credentials = undefined;
+    throw new Error("The connection credentials changed. Retry the action.");
+  }
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    throw new Error(
+      "The service returned an unreadable response. Retry after reconnecting.",
+    );
+  }
   if (!res.ok)
     throw Object.assign(
-      new Error(body.error || "The service could not complete this action"),
+      new Error(
+        typeof body.error === "string"
+          ? body.error
+          : "The service could not complete this action",
+      ),
       { status: res.status },
     );
   return body.result;

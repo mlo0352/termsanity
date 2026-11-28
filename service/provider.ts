@@ -7,10 +7,12 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { VERSION } from "./version";
+import { managedCodex, findExecutable, regularFile } from "./environment";
 export function codexCommand(): { command: string; args: string[] } {
-  for (const base of (process.env.PATH || "").split(";"))
-    if (existsSync(join(base, "codex.exe")))
-      return { command: join(base, "codex.exe"), args: [] };
+  const managed = managedCodex();
+  if (managed) return { command: managed.command, args: managed.args };
+  const native = findExecutable("codex.exe");
+  if (native) return { command: native, args: [] };
   const js = join(
     process.env.APPDATA || "",
     "npm",
@@ -46,14 +48,14 @@ export function codexCommand(): { command: string; args: string[] } {
   );
 }
 function onPath(name: string) {
-  for (const base of (process.env.PATH || "").split(";"))
-    if (base && existsSync(join(base, name))) return join(base, name);
+  return findExecutable(name);
 }
 /**
  * npm can be configured with a prefix outside %APPDATA%\\npm. That lookup only
  * runs after the standard folder misses, because it starts npm itself.
  */
 function npmPrefixModules(): string | undefined {
+  if (!onPath("npm.cmd")) return;
   try {
     const prefix = execFileSync(
       process.env.ComSpec || "cmd.exe",
@@ -89,9 +91,8 @@ function inNpmModules(relative: string): string | undefined {
 }
 /** opencode ships a native binary; the npm shim is a shell script Windows cannot spawn. */
 export function opencodeCommand(): { command: string; args: string[] } {
-  for (const base of (process.env.PATH || "").split(";"))
-    if (existsSync(join(base, "opencode.exe")))
-      return { command: join(base, "opencode.exe"), args: [] };
+  const native = findExecutable("opencode.exe");
+  if (native) return { command: native, args: [] };
   const binary = inNpmModules(join("opencode-ai", "bin", "opencode.exe"));
   if (binary) return { command: binary, args: [] };
   throw new Error(
@@ -108,6 +109,20 @@ export function freebuffCommand(): { command: string; args: string[] } {
   throw new Error(
     "Freebuff is not installed. Install it with npm install -g freebuff, then try again.",
   );
+}
+export function claudeCommand(): { command: string; args: string[] } {
+  const native = join(
+    process.env.USERPROFILE || "",
+    ".local",
+    "bin",
+    "claude.exe",
+  );
+  const command = regularFile(native) ? native : findExecutable("claude.exe");
+  if (!command)
+    throw new Error(
+      "Claude Code native CLI was not found. Install Claude Code or use a custom executable.",
+    );
+  return { command, args: [] };
 }
 export class CodexAdapter {
   private proc?: ChildProcessWithoutNullStreams;

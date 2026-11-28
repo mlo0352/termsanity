@@ -2,60 +2,95 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing reviewed version tag (for example v0.2.14)
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TERMSANITY_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_BUILD_JOBS: 2
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           workspaces: src-tauri -> target
-
       - run: npm ci
-
-      - name: Verify tag matches version
-        shell: bash
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package version $version"
-            exit 1
-          fi
-
-      - run: npm run check
-
-      - run: npm run dist
-
-      - name: Prepare release asset
-        shell: bash
-        run: |
-          test -f TermSanity.exe
-          sha256sum TermSanity.exe > TermSanity.exe.sha256
-
-      - name: Publish GitHub release
-        shell: bash
+      - run: npx playwright install chromium
+      - name: Build and validate the tagged release
+        run: npm run release:build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="$GITHUB_REF_NAME"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" TermSanity.exe TermSanity.exe.sha256 --clobber
-          else
-            gh release create "$tag" TermSanity.exe TermSanity.exe.sha256 \
-              --title "TermSanity ${tag#v}" \
-              --notes "Portable Windows build. Download TermSanity.exe and run it. No installer or separate Node runtime is required. Requires Windows 11 and Microsoft Edge WebView2."
-          fi
+      - name: Retain validated unsigned artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: validated-windows
+          path: |
+            dist/releases/
+            runtime/THIRD_PARTY_NOTICES.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain diagnostic evidence
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-test-evidence
+          include-hidden-files: true
+          path: |
+            test-results/
+            .test-data/native-*/verification.json
+            .test-data/native-*/failure.png
+            .test-data/native-*/data/startup.log
+          retention-days: 7
+
+  publish:
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: validated-windows
+          path: .
+      - name: Sign and verify artifacts with the existing updater identity
+        run: npm run release:finalize
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Upload draft, verify downloaded assets, then publish
+        run: npm run release:upload
+        env:
+          GH_TOKEN: ${{ github.token }}

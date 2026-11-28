@@ -14,6 +14,30 @@ await build({
   outfile: out,
 });
 const { NativeInput } = await import(pathToFileURL(out));
+
+test("Shift+Enter newlines remain unsubmitted in recovered drafts across fragmented input", () => {
+  for (const newline of [
+    "\n",
+    "\x1b[200~\n\x1b[201~",
+    "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_",
+  ]) {
+    const input = new NativeInput(),
+      sent = [];
+    const push = (...args) => sent.push(args);
+    input.feed("first λ 😀", push);
+    for (const character of newline) input.feed(character, push);
+    input.feed("second", push);
+    assert.equal(input.text, "first λ 😀\nsecond");
+    assert.equal(input.uncertain, false);
+    assert.deepEqual(sent, []);
+    const restored = new NativeInput({
+      text: input.text,
+      cursor: input.cursor,
+    });
+    restored.feed("\r", push);
+    assert.deepEqual(sent, [["first λ 😀\nsecond", "submitted", false]]);
+  }
+});
 test("native prompt backup preserves edits, Unicode, multiline paste, and Tab queues", () => {
   const input = new NativeInput(),
     sent = [];

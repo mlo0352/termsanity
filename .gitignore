@@ -11,3 +11,9 @@ TermSanity-Setup.exe
 TermSanity.exe
 TermSanity.exe.sha256
 ui-preview.png
+
+# Local operator handoffs/evidence are not public release source.
+docs/handoff.md
+docs/handoff-audit.md
+docs/share-readiness-audit.md
+docs/screenshots/*.png

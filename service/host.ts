@@ -11,9 +11,17 @@ import { cliLaunch } from "./cli-launch";
 import { normalizePrompt, promptState, isTerminalResponse } from "./cli-screen";
 import type { CliStatus } from "../src/types";
 import type { CliReceipt } from "./cli-protocol";
+import journal from "./identity-journal.cjs";
+import { codexFooterId } from "./codex-identity";
+import { windowsPty } from "./terminal-platform";
 
 /** Providers whose completion is inferred from the screen, with no hook to call. */
 const SCREEN_ONLY = ["generic", "opencode", "freebuff"];
+/**
+ * Quiet time the screen needs before a finished turn is believed. It must stay
+ * below the watchdog, which would otherwise call a completed turn a timeout.
+ */
+const SETTLE_MS = 750;
 /**
  * Provider failures are terminal for a delivery. Leaving one as a draft (as
  * opencode does, keeping the failed prompt in its box) strands the task.
@@ -33,6 +41,7 @@ export async function runHost(dir: string, id: string) {
         rows: 30,
         scrollback: 400,
         allowProposedApi: true,
+        windowsPty: windowsPty(),
       })
     : undefined;
   const ledgerFile = join(dir, "hosts", id + ".deliveries.json");
@@ -54,7 +63,8 @@ export async function runHost(dir: string, id: string) {
     Number(process.env.TERMSANITY_CLI_WATCHDOG_MS) || 5 * 60 * 1000,
   );
   let genericWasBusy = false,
-    activePrompt = "";
+    activePrompt = "",
+    preexistingFailures = new Set<string>();
   let active: CliReceipt | undefined,
     automation = false,
     seq = 0,
@@ -63,7 +73,9 @@ export async function runHost(dir: string, id: string) {
     lastOutput = Date.now(),
     lastCwd = config.lastCwd || config.cwd,
     tail = "",
+    expectedStop = false,
     output = readJSON(join(dir, "hosts", id + ".output.json"))?.data || "";
+  let currentStart = output.length;
   let status: CliStatus = {
     version: 1,
     epoch,
@@ -84,13 +96,67 @@ export async function runHost(dir: string, id: string) {
       }
   }
   function saveOutput() {
-    atomicJSON(join(dir, "hosts", id + ".output.json"), { data: output, seq });
+    atomicJSON(join(dir, "hosts", id + ".output.json"), {
+      data: output,
+      seq,
+      epoch,
+      currentStart,
+    });
     dirty = false;
   }
   function saveReceipt(receipt: CliReceipt) {
     receipts[receipt.id] = receipt;
     atomicJSON(ledgerFile, receipts);
     broadcast({ type: "delivery.receipt", id, receipt });
+  }
+  let identityRetryAt = 0;
+  const pendingIdentities: Parameters<typeof journal.append>[1][] = [];
+  let identityWarning = false;
+  function flushIdentities() {
+    try {
+      // Keep every transition when storage fails, including a /new followed by
+      // a late completion from the old chat. Retries never retarget the CLI.
+      while (pendingIdentities.length) {
+        journal.append(file, pendingIdentities[0]);
+        pendingIdentities.shift();
+      }
+      if (config.providerConversation)
+        atomicJSON(file, {
+          ...readJSON(file),
+          providerConversation: config.providerConversation,
+        });
+      if (identityWarning)
+        broadcast({ type: "identity.warning", id, message: "" });
+      identityWarning = false;
+    } catch {
+      // Identity persistence must never bring down the running CLI.
+      identityRetryAt = Date.now() + 1000;
+      identityWarning = true;
+      broadcast({
+        type: "identity.warning",
+        id,
+        message:
+          "Conversation IDs could not be saved. Copy the current ID from Chats and check storage. Tracking will retry.",
+      });
+    }
+  }
+  function observeIdentity(value: {
+    nativeId: string;
+    kind: string;
+    source?: string;
+    cwd?: string;
+    active?: boolean;
+  }) {
+    const conversation = {
+      ...value,
+      provider: config.launch,
+      epoch,
+      at: new Date().toISOString(),
+    };
+    if (value.active !== false) config.providerConversation = conversation;
+    pendingIdentities.push(conversation);
+    flushIdentities();
+    return conversation;
   }
   function viewport() {
     if (!screen) return "";
@@ -100,7 +166,34 @@ export async function runHost(dir: string, id: string) {
       (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) || "",
     ).join("\n");
   }
+  /** Provider errors already on screen belong to earlier turns. */
+  function failureLines() {
+    return new Set(
+      viewport()
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => PROVIDER_FAILURE.test(line)),
+    );
+  }
   function analyze() {
+    if (identityWarning && Date.now() >= identityRetryAt) flushIdentities();
+    if (config.launch === "codex" && screen && exitCode === undefined) {
+      const nativeId = codexFooterId(screen);
+      if (nativeId && nativeId !== config.providerConversation?.nativeId) {
+        const observed = observeIdentity({
+          nativeId,
+          kind: "session",
+          source: "footer",
+          cwd: lastCwd,
+          active: true,
+        });
+        broadcast({
+          type: "cli.event",
+          id,
+          event: { ...observed, sessionId: nativeId },
+        });
+      }
+    }
     let next: Pick<CliStatus, "state" | "detail">;
     if (exitCode !== undefined)
       next = { state: "exited", detail: "The agent process exited" };
@@ -114,12 +207,50 @@ export async function runHost(dir: string, id: string) {
     else {
       next = promptState(screen, config.launch, config.cliReadyPattern);
       // CLIs without hooks report completion by returning to their prompt.
-      if (SCREEN_ONLY.includes(config.launch) && active?.phase === "submitted") {
+      if (
+        SCREEN_ONLY.includes(config.launch) &&
+        active?.phase === "submitted"
+      ) {
         if (next.state === "busy") genericWasBusy = true;
-        if (
+        // A provider error on screen ends the turn even though the CLI keeps
+        // its input box occupied. The submitted prompt is echoed above it, so
+        // ignore matches in it, and ignore errors that were already visible
+        // before submission: opencode leaves them in the transcript for good.
+        const failure = viewport()
+          .split("\n")
+          .map((line) => line.trim())
+          .map((line) => ({ line, hit: line.match(PROVIDER_FAILURE) }))
+          .find(
+            ({ line, hit }) =>
+              hit &&
+              !activePrompt.toLowerCase().includes(hit[0].toLowerCase()) &&
+              !preexistingFailures.has(line),
+          );
+        if (failure?.hit) {
+          // opencode draws its transcript in columns, so the matching row can
+          // also hold the prompt. Keep the provider's own words only.
+          const at = failure.hit.index ?? 0;
+          const reason = failure.line
+            .slice(at, at + 200)
+            .replace(/[┃│]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          active = {
+            ...active,
+            phase: "completed",
+            completedAt: new Date().toISOString(),
+            failed: true,
+            result: redact(reason).slice(0, 300),
+          };
+          saveReceipt(active);
+          active = undefined;
+          activePrompt = "";
+        } else if (
           genericWasBusy &&
-          next.state === "ready" &&
-          Date.now() - lastOutput >= 750
+          // opencode keeps the submitted prompt in its box after a turn, so an
+          // empty prompt never arrives. Leaving the working state does.
+          (next.state === "ready" || next.state === "draft") &&
+          Date.now() - lastOutput >= SETTLE_MS
         ) {
           const result = viewport().trim();
           active = {
@@ -134,56 +265,25 @@ export async function runHost(dir: string, id: string) {
           saveReceipt(active);
           active = undefined;
           activePrompt = "";
-        } else {
-          // A provider error on screen ends the turn even though the CLI keeps
-          // its input box occupied, which is what opencode does on failure.
-          // The submitted prompt is echoed above it, so ignore matches in it.
-          const failure = viewport()
-            .split("\n")
-            .map((line) => line.trim())
-            .map((line) => ({ line, hit: line.match(PROVIDER_FAILURE) }))
-            .find(
-              ({ hit }) =>
-                hit &&
-                !activePrompt.toLowerCase().includes(hit[0].toLowerCase()),
-            );
-          if (failure?.hit) {
-            // opencode draws its transcript in columns, so the matching row can
-            // also hold the prompt. Keep the provider's own words only.
-            const at = failure.hit.index ?? 0;
-            const reason = failure.line
-              .slice(at, at + 200)
-              .replace(/[┃│]/g, " ")
-              .replace(/\s+/g, " ")
-              .trim();
-            active = {
-              ...active,
-              phase: "completed",
-              completedAt: new Date().toISOString(),
-              failed: true,
-              result: redact(reason).slice(0, 300),
-            };
-            saveReceipt(active);
-            active = undefined;
-            activePrompt = "";
-          } else if (
-            Date.now() - lastOutput > watchdogMs &&
-            next.state !== "attention" &&
-            next.state !== "ready"
-          ) {
-            // No hook can tell us the turn ended, so silence after submission
-            // becomes a reviewable delivery instead of a permanently running task.
-            active = {
-              ...active,
-              phase: "uncertain",
-              error: `No output from the agent CLI for ${Math.round(
-                (Date.now() - lastOutput) / 1000,
-              )}s after the prompt was submitted; review the terminal before retrying`,
-            };
-            saveReceipt(active);
-            active = undefined;
-            activePrompt = "";
-          }
+        } else if (
+          // A watchdog shorter than the settle window must not preempt a turn
+          // that is merely finishing; it only covers real silence.
+          Date.now() - lastOutput > Math.max(watchdogMs, SETTLE_MS + 250) &&
+          next.state !== "attention" &&
+          next.state !== "ready"
+        ) {
+          // No hook can tell us the turn ended, so silence after submission
+          // becomes a reviewable delivery instead of a permanently running task.
+          active = {
+            ...active,
+            phase: "uncertain",
+            error: `No output from the agent CLI for ${Math.round(
+              (Date.now() - lastOutput) / 1000,
+            )}s after the prompt was submitted; review the terminal before retrying`,
+          };
+          saveReceipt(active);
+          active = undefined;
+          activePrompt = "";
         }
       }
       if (active?.phase === "submitted" && next.state !== "attention")
@@ -248,6 +348,8 @@ export async function runHost(dir: string, id: string) {
             "attention",
             "complete",
             "failed",
+            "interrupted",
+            "session-ended",
           ].includes(kind)
         )
           throw new Error("Unknown hook event");
@@ -255,7 +357,14 @@ export async function runHost(dir: string, id: string) {
           res.end(JSON.stringify({ ok: true }));
           return;
         }
-        if (kind === "complete" || kind === "failed") {
+        const activeIdentity =
+          !value.agentId &&
+          kind !== "session-ended" &&
+          (["session", "busy"].includes(kind) ||
+            !config.providerConversation ||
+            !value.sessionId ||
+            config.providerConversation.nativeId === value.sessionId);
+        if (activeIdentity && (kind === "complete" || kind === "failed")) {
           if (active?.phase === "submitted") {
             active = {
               ...active,
@@ -270,11 +379,28 @@ export async function runHost(dir: string, id: string) {
           }
         }
         if (value.eventId) seenHookEvents.add(value.eventId);
+        if (
+          typeof value.sessionId === "string" &&
+          value.sessionId.length <= 160
+        ) {
+          observeIdentity({
+            nativeId: value.sessionId,
+            kind,
+            source: value.source || "hook",
+            cwd: value.cwd || lastCwd,
+            active: activeIdentity,
+          });
+          value.activeIdentity = activeIdentity;
+        }
         broadcast({
           type: "cli.event",
           id,
           event: {
             kind,
+            epoch,
+            source: value.source || "hook",
+            cwd: value.cwd || lastCwd,
+            active: value.activeIdentity,
             sessionId: value.sessionId,
             turnId: value.turnId,
             result:
@@ -313,12 +439,20 @@ export async function runHost(dir: string, id: string) {
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
   });
+  // Publish the process generation before the CLI can emit an identity hook.
+  // Recovery can then attribute a journaled ID even if startup is cut off.
+  config.identityVersion = 1;
+  config.startedAt = new Date().toISOString();
+  atomicJSON(file, { ...config, pid: process.pid, epoch, state: "starting" });
   let executable = config.executable,
-    args = config.args || [];
+    args = config.args || [],
+    launchEnv: Record<string, string> = {};
   if (isCli) {
     const launch = cliLaunch(config, file, epoch);
     executable = launch.command;
     args = launch.args;
+    launchEnv = launch.env || {};
+    config.tools = launch.tools;
   } else if (
     /(?:pwsh|powershell)(?:\.exe)?$/i.test(executable) &&
     args.length === 0
@@ -342,6 +476,7 @@ export async function runHost(dir: string, id: string) {
         : config.cwd,
       env: {
         ...process.env,
+        ...launchEnv,
         TERM: "xterm-256color",
         COLORTERM: "truecolor",
         TERMSANITY_HOST_FILE: file,
@@ -384,7 +519,10 @@ export async function runHost(dir: string, id: string) {
       tail = "";
     }
     const safe = redact(data);
-    output = (output + safe).slice(-512 * 1024);
+    const combined = output + safe,
+      trimmed = Math.max(0, combined.length - 512 * 1024);
+    output = combined.slice(trimmed);
+    currentStart = Math.max(0, currentStart - trimmed);
     dirty = true;
     seq++;
     broadcast({ type: "output", id, data: safe, seq, lastCwd });
@@ -409,7 +547,7 @@ export async function runHost(dir: string, id: string) {
       exitCode,
       lastCwd,
     });
-    broadcast({ type: "exit", id, exitCode });
+    broadcast({ type: "exit", id, exitCode, expectedStop });
     setTimeout(() => process.exit(0), 1500);
   });
   async function deliver(ws: WebSocket, msg: any) {
@@ -466,6 +604,7 @@ export async function runHost(dir: string, id: string) {
       submittedAt: new Date().toISOString(),
     };
     saveReceipt(active);
+    preexistingFailures = failureLines();
     term.write("\r");
     analyze();
   }
@@ -473,6 +612,7 @@ export async function runHost(dir: string, id: string) {
     ws.send(
       JSON.stringify({
         type: "replay",
+        windowsPty: windowsPty(),
         id,
         data: output,
         seq,
@@ -482,6 +622,7 @@ export async function runHost(dir: string, id: string) {
         pid: term.pid,
         cli: status,
         latestReceipt: Object.values(receipts).at(-1),
+        conversation: readJSON(file)?.providerConversation,
       }),
     );
     ws.on("message", (raw) => {
@@ -534,11 +675,14 @@ export async function runHost(dir: string, id: string) {
             Number.isFinite(msg.rows) &&
             exitCode === undefined
           ) {
-            const cols = Math.max(2, Math.min(500, msg.cols)),
-              rows = Math.max(1, Math.min(300, msg.rows));
-            term.resize(cols, rows);
-            screen?.resize(cols, rows);
+            const cols = Math.max(2, Math.min(500, Math.floor(msg.cols))),
+              rows = Math.max(1, Math.min(300, Math.floor(msg.rows)));
+            if (cols !== term.cols || rows !== term.rows) {
+              term.resize(cols, rows);
+              screen?.resize(cols, rows);
+            }
           } else if (msg.type === "stop") {
+            expectedStop = true;
             term.kill();
             setTimeout(() => process.exit(), 200);
           }
@@ -570,6 +714,7 @@ export async function runHost(dir: string, id: string) {
     state: "running",
     lastCwd,
     epoch,
+    outputVersion: 2,
   });
   setInterval(() => {
     if (dirty) saveOutput();

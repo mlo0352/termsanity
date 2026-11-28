@@ -35,16 +35,25 @@ function describe(value: unknown): string {
 let target = "";
 
 export function logLine(level: string, ...args: unknown[]) {
-  if (!target) return;
+  if (!target) return false;
   const line =
     new Date().toISOString() + " " + level + " " + args.map(describe).join(" ");
   try {
+    if (existsSync(target) && statSync(target).size >= MAX_BYTES) {
+      try {
+        renameSync(target, target + ".1");
+      } catch {
+        return true;
+      }
+    }
     // Secrets the service already redacts elsewhere stay redacted here too.
     appendFileSync(target, redact(line).slice(0, MAX_LINE) + "\n", {
       mode: 0o600,
     });
+    return true;
   } catch {
     // A missing or read-only data folder must never take the service down.
+    return false;
   }
 }
 
@@ -54,35 +63,42 @@ export function configureLogging(dir: string) {
     if (existsSync(target) && statSync(target).size > MAX_BYTES)
       renameSync(target, target + ".1");
   } catch {
-    // Rotation is best effort; a locked file just keeps growing.
+    // Rotation is best effort; logLine drops new writes while a full file is locked.
   }
   const previous = {
     error: console.error.bind(console),
     warn: console.warn.bind(console),
   };
+  let fallbackWritten = false;
+  const record = (level: "error" | "warn", args: unknown[]) => {
+    const saved = logLine(level, ...args);
+    // Do not duplicate every error into unbounded supervisor/controller pipes.
+    // Keep one stderr fallback if the primary log cannot be written.
+    if (
+      process.env.TERMSANITY_LOG_STDERR === "1" ||
+      (!saved && !fallbackWritten)
+    ) {
+      fallbackWritten = true;
+      previous[level](redact(args.map(describe).join(" ")).slice(0, MAX_LINE));
+    }
+  };
   console.error = (...args: unknown[]) => {
-    logLine("error", ...args);
-    previous.error(...args);
+    record("error", args);
   };
   console.warn = (...args: unknown[]) => {
-    logLine("warn", ...args);
-    previous.warn(...args);
+    record("warn", args);
   };
   logLine("info", "service start", process.pid, process.version);
   process.on("uncaughtException", (e) => {
     logLine("fatal", e);
-    previous.error(e);
+    previous.error(redact(describe(e)).slice(0, MAX_LINE));
     process.exit(1);
   });
   process.on("unhandledRejection", (e) => logLine("rejection", e));
 }
 
 /** Last `lines` entries, read from the end so a big log stays cheap. */
-export function readLogTail(
-  dir: string,
-  lines = 150,
-  maxBytes = 256 * 1024,
-) {
+export function readLogTail(dir: string, lines = 150, maxBytes = 256 * 1024) {
   let fd: number | undefined;
   try {
     const file = serviceLogPath(dir);
@@ -92,12 +108,14 @@ export function readLogTail(
     const buffer = Buffer.alloc(length);
     fd = openSync(file, "r");
     readSync(fd, buffer, 0, length, stat.size - length);
-    return buffer
-      .toString("utf8")
-      .split("\n")
-      .filter((line) => line.trim())
-      .slice(-lines)
-      .join("\n");
+    return redact(
+      buffer
+        .toString("utf8")
+        .split("\n")
+        .filter((line) => line.trim())
+        .slice(-lines)
+        .join("\n"),
+    );
   } catch {
     return "";
   } finally {

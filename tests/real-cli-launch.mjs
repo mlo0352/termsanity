@@ -1,6 +1,8 @@
 // Opt-in: launches an installed opencode or Freebuff TUI through the real
 // service, waits for its prompt, and (optionally) delivers one small turn.
 // Usage: node tests/real-cli-launch.mjs opencode [prompt]
+// TERMSANITY_SMOKE_CLI_ARGS='["-m","nvidia/z-ai/glm-5.3-flash"]' pins the
+// provider arguments the same way the launcher's CLI options field does.
 import { spawn } from "node:child_process";
 import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -124,7 +126,7 @@ try {
     cliAutomation: true,
     executable: "powershell.exe",
     args: [],
-    cliArgs: [],
+    cliArgs: JSON.parse(process.env.TERMSANITY_SMOKE_CLI_ARGS || "[]"),
     cwd: project.root,
   });
   await call("session.launchAgent", { id: session.id });
@@ -188,7 +190,8 @@ try {
           t.id === task.id &&
           ["completed", "failed", "interrupted"].includes(t.status),
       );
-    }, 180000);
+      // Reasoning models can stream for minutes; the live turn is the point.
+    }, Number(process.env.TERMSANITY_SMOKE_TASK_MS) || 180000);
     if (result.status !== "completed" || !result.result?.includes("READY_OK"))
       throw new Error(
         "Delivery did not return the expected answer: " +

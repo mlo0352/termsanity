@@ -14,7 +14,6 @@ import {
   MessageSquare,
   Activity,
   ChevronDown,
-  ChevronRight,
   Command,
   LayoutGrid,
   Columns2,
@@ -38,9 +37,17 @@ import {
   Copy,
   Play,
   PanelLeftClose,
+  PanelLeftOpen,
   ArrowLeft,
   Zap,
   AlertTriangle,
+  Globe,
+  FlaskConical,
+  ListChecks,
+  Focus,
+  PanelTop,
+  NotebookPen,
+  ArrowRightLeft,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type {
@@ -52,6 +59,8 @@ import type {
   PaneKind,
   Session,
   Agent,
+  Browser,
+  BrowserKind,
 } from "./types";
 import {
   group,
@@ -65,6 +74,7 @@ import {
   restoreLayout,
 } from "./layout";
 import LayoutDialog from "./LayoutDialog";
+import PaneDestinationPicker from "./PaneDestinationPicker";
 import brandMark from "../app-icon.svg";
 import { connect, onMessage, rpc, openExternal } from "./api";
 import TerminalView from "./TerminalView";
@@ -80,6 +90,9 @@ import {
   ApprovalCards,
 } from "./Panes";
 import Menubar from "./Menubar";
+import BrowserPane from "./BrowserPane";
+import TestPane from "./TestPane";
+import DiagnosticsPane from "./DiagnosticsPane";
 import SearchPage from "./SearchPage";
 import NeedsYou, { needsFor } from "./NeedsYou";
 import ChangeSummary from "./ChangeSummary";
@@ -90,6 +103,16 @@ import {
   PrivacySection,
   ChatSourcesSection,
 } from "./SettingsSections";
+import UpdatesSection from "./UpdatesSection";
+import SetupCenter from "./SetupCenter";
+import ErrorBoundary from "./ErrorBoundary";
+import WorkspaceTemplates from "./WorkspaceTemplates";
+import type { ShellProfile, SetupReport } from "./support-types";
+import useFullscreen from "./useFullscreen";
+import ProjectSidebar from "./ProjectSidebar";
+import { flushPendingEdits } from "./pending-edits";
+import { projectTrail } from "./project-tree";
+import { parseResumeInput, resumeProviders } from "./resume-input";
 
 const icons: Record<PaneKind, LucideIcon> = {
   terminal: Terminal,
@@ -100,6 +123,9 @@ const icons: Record<PaneKind, LucideIcon> = {
   tasks: ListTodo,
   graph: Network,
   notes: FileText,
+  browser: Globe,
+  test: FlaskConical,
+  diagnostics: ListChecks,
 };
 const kinds: [PaneKind, string][] = [
   ["terminal", "Terminal"],
@@ -110,18 +136,24 @@ const kinds: [PaneKind, string][] = [
   ["tasks", "Task board"],
   ["graph", "Connections"],
   ["notes", "Notes"],
+  ["browser", "Browser"],
+  ["test", "Tests"],
+  ["diagnostics", "Problems"],
 ];
 type NewDialog =
-  | { type: "new"; groupId: string; kind: PaneKind }
-  | { type: "project" }
+  | { type: "new"; groupId: string; kind: PaneKind; provider?: string }
+  | { type: "project"; parentId?: string }
   | { type: "settings" }
   | { type: "recovery" }
   | { type: "palette" }
   | { type: "layout" }
   | { type: "handoff"; text: string; source: string }
   | { type: "yaml" }
-  | { type: "rename"; tab: Tab; groupId: string };
+  | { type: "rename"; tab: Tab; groupId: string }
+  | { type: "move"; tab: Tab; groupId: string; to?: string };
 export default function App() {
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [data, setData] = useState<Snapshot | null>(null),
     [connected, setConnected] = useState(false),
     [projectId, setProjectId] = useState(
@@ -130,7 +162,10 @@ export default function App() {
         "",
     ),
     [page, setPage] = useState("workspace"),
-    [sidebar, setSidebar] = useState(true),
+    [sidebar, setSidebar] = useState(() => {
+      try { return localStorage.getItem("termsanity.sidebar") !== "hidden"; }
+      catch { return true; }
+    }),
     [focused, setFocused] = useState(""),
     [maximized, setMaximized] = useState(""),
     [modal, setModal] = useState<NewDialog | null>(null),
@@ -147,19 +182,15 @@ export default function App() {
       tab: Tab;
       groupId: string;
     } | null>(null),
-    [projectMenu, setProjectMenu] = useState<{
-      x: number;
-      y: number;
-      projectId: string;
-      confirm?: boolean;
-    } | null>(null),
     [pendingTool, setPendingTool] = useState<{
       projectId: string;
       kind: PaneKind;
     } | null>(null);
   const [shellTheme, setShellTheme] = useState<"dark" | "light">("dark");
   const detached = new URLSearchParams(location.search).get("pane");
-  const ownWindow=useRef<{id:string;pid:number;handle:number}|undefined>(undefined);
+  const ownWindow = useRef<
+    { id: string; pid: number; handle: number } | undefined
+  >(undefined);
   const [layouts, setLayouts] = useState<Record<string, Layout>>({});
   const layoutRef = useRef<Record<string, Layout>>({}),
     revisionRef = useRef<Record<string, number>>({}),
@@ -168,6 +199,15 @@ export default function App() {
     refreshing = useRef(false),
     refreshAgain = useRef(false);
   const notify = useCallback((text: string) => setToast(text), []);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const toggleSidebar = useCallback(() => {
+    setSidebar((visible) => !visible);
+    requestAnimationFrame(() => sidebarToggle.current?.focus());
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem("termsanity.sidebar", sidebar ? "visible" : "hidden"); }
+    catch {}
+  }, [sidebar]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 6000);
@@ -223,14 +263,39 @@ export default function App() {
     [refresh, notify],
   );
   useEffect(() => {
-    let disposed=false;
-    const register=async()=>{if(!isTauri())return;try{ownWindow.current??=await invoke('window_identity');if(!disposed)await rpc('ui.register',{...ownWindow.current,paneId:detached||undefined});}catch{}};
-    void register();const timer=setInterval(register,10000);return()=>{disposed=true;clearInterval(timer);};
-  },[detached]);
+    let disposed = false;
+    const register = async () => {
+      if (!isTauri()) return;
+      try {
+        ownWindow.current ??= await invoke("window_identity");
+        if (!disposed)
+          await rpc("ui.register", {
+            ...ownWindow.current,
+            paneId: detached || undefined,
+          });
+      } catch {}
+    };
+    void register();
+    const timer = setInterval(register, 10000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [detached]);
   useEffect(() => {
     const off = onMessage((m) => {
-      if(m.type==='ui.focus'&&m.windowId===(ownWindow.current?.id||'main')){
-        setProjectId(m.projectId);localStorage.setItem('termsanity.project',m.projectId);setPage('workspace');setFocused(m.groupId);setMaximized('');setModal(null);void refresh();if(isTauri())void invoke('focus_self').catch(()=>{});
+      if (
+        m.type === "ui.focus" &&
+        m.windowId === (ownWindow.current?.id || "main")
+      ) {
+        setProjectId(m.projectId);
+        localStorage.setItem("termsanity.project", m.projectId);
+        setPage("workspace");
+        setFocused(m.groupId);
+        setMaximized("");
+        setModal(null);
+        void refresh();
+        if (isTauri()) void invoke("focus_self").catch(() => {});
       }
       if (m.type === "connection") {
         setConnected(m.connected);
@@ -257,7 +322,16 @@ export default function App() {
     return off;
   }, [refresh, notify]);
   const project =
-    data?.projects.find((p) => p.id === projectId) || data?.projects[0];
+    data?.projects.find((p) => p.id === projectId) ||
+    data?.projects.find((p) => p.scratch) ||
+    data?.projects[0];
+  useEffect(() => {
+    if (project?.id)
+      void rpc("project.open", {
+        projectId: project.id,
+        requestId: crypto.randomUUID(),
+      }).catch((e: any) => notify(e.message));
+  }, [project?.id]);
   const layout = project ? layouts[project.id] || project.layout : null;
   const allGroups = layout ? groups(layout) : [];
   const focusGroup = allGroups.find((g) => g.id === focused) || allGroups[0];
@@ -349,7 +423,9 @@ export default function App() {
       id: uid(),
       kind,
       title: title || kinds.find((k) => k[0] === kind)![1],
-      subjectId: kind === "logs" ? subjectId || uid() : subjectId,
+      subjectId: ["logs", "notes"].includes(kind)
+        ? subjectId || uid()
+        : subjectId,
     };
     if (kind === "logs" && project && !subjectId)
       void rpc("log.configure", {
@@ -437,6 +513,30 @@ export default function App() {
     } else if (focusGroup)
       addTab(focusGroup.id, s.agentId ? "agent" : "terminal", s.title, s.id);
   }
+  async function createScratchpad() {
+    const scratch = data?.projects.find((p) => p.scratch);
+    if (scratch) {
+      setProjectId(scratch.id);
+      setPage("workspace");
+      setMaximized("");
+    }
+  }
+  async function settleLayouts() {
+    await flushPendingEdits();
+    for (const pid of pending.current.keys()) await flush(pid);
+    for (let n = 0; running.current.size && n < 100; n++)
+      await new Promise((r) => setTimeout(r, 50));
+    if (running.current.size || pending.current.size)
+      throw new Error("Layout is still saving. Try the move again shortly.");
+  }
+  function dropToProject(from: string, tabId: string, to: string) {
+    if (from !== project?.id || !layout) return;
+    const source = groups(layout).find((g) =>
+      g.tabs.some((t) => t.id === tabId),
+    );
+    const tab = source?.tabs.find((t) => t.id === tabId);
+    if (source && tab) setModal({ type: "move", tab, groupId: source.id, to });
+  }
   const handoff = (text: string, source: string) =>
     setModal({ type: "handoff", text, source });
   // Tools chosen from a project's context menu need that project selected and
@@ -452,40 +552,48 @@ export default function App() {
     else addTab(target.id, pendingTool.kind);
   }, [pendingTool, project?.id, layout]);
   function openProjectTool(pid: string, kind: PaneKind) {
-    setProjectMenu(null);
     setMaximized("");
     setProjectId(pid);
     setPendingTool({ projectId: pid, kind });
   }
-  async function duplicateProject(pid: string) {
-    try {
-      const copy = await rpc<Project>("project.duplicate", { id: pid });
-      await refresh();
-      setProjectId(copy.id);
-      notify(`Duplicated as ${copy.name}. Its tabs start empty.`);
-    } catch (e: any) {
-      notify(e.message);
-    }
-  }
-  async function deleteProject(pid: string) {
-    try {
-      const remaining = (data?.projects || []).filter((p) => p.id !== pid);
-      const result = await rpc<{ deleted: string; replacementId?: string }>(
-        "project.delete",
-        { id: pid },
-      );
-      await refresh();
-      if (project?.id === pid)
-        setProjectId(result.replacementId || remaining[0]?.id || "");
-      notify(
-        result.replacementId
-          ? "Project deleted. A fresh workspace replaced it."
-          : "Project deleted",
-      );
-    } catch (e: any) {
-      notify(e.message);
-    }
-  }
+  // Workspace focus and native full screen are independent, per-window modes.
+  const [focus, setFocus] = useState(false);
+  const [focusBar, setFocusBar] = useState(true);
+  const { fullscreen, fullscreenBusy, toggleFullscreen } =
+    useFullscreen(notify);
+  const toggleFocus = useCallback(() => {
+    setFocus((v) => !v);
+    setFocusBar(true);
+    setPage("workspace");
+  }, []);
+  useEffect(() => {
+    // Capture these before xterm/browser inputs, including keyup, so a view
+    // shortcut never becomes an F11 sequence or Ctrl+B sent to a CLI.
+    const modeKey = (e: KeyboardEvent) => {
+      if (
+        e.isComposing ||
+        (e.ctrlKey && e.key === "F11") ||
+        e.altKey ||
+        e.metaKey
+      )
+        return;
+      const f11 = e.key === "F11" && !e.ctrlKey;
+      const bar = focus && e.ctrlKey && !e.shiftKey && e.code === "KeyB";
+      if (!f11 && !bar) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type !== "keydown" || e.repeat) return;
+      if (bar) setFocusBar((v) => !v);
+      else if (e.shiftKey) toggleFocus();
+      else void toggleFullscreen();
+    };
+    window.addEventListener("keydown", modeKey, true);
+    window.addEventListener("keyup", modeKey, true);
+    return () => {
+      window.removeEventListener("keydown", modeKey, true);
+      window.removeEventListener("keyup", modeKey, true);
+    };
+  }, [focus, toggleFocus, toggleFullscreen]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey && e.shiftKey && e.code === "KeyP") || e.key === "F1") {
@@ -533,6 +641,8 @@ export default function App() {
           (at + (back ? allGroups.length - 1 : 1)) % allGroups.length;
         setFocused(allGroups[next].id);
       } else if (e.key === "Escape") {
+        if (!modal && (e.target as HTMLElement).closest(".xterm,.browser-pane"))
+          return;
         setModal(null);
         setMaximized("");
       }
@@ -543,6 +653,33 @@ export default function App() {
   const common = data && project ? { data, project, notify, handoff } : null;
   function content(tab: Tab, active: boolean, focusedPane: boolean) {
     if (!data || !project || !common) return null;
+    if (tab.deferred)
+      return (
+        <div className="deferred-tool">
+          <ListChecks size={25} />
+          <h3>{tab.title}</h3>
+          <p>Open this view to start language tools for this project.</p>
+          <button
+            className="primary"
+            onClick={() => {
+              const owner = allGroups.find((g) =>
+                g.tabs.some((t) => t.id === tab.id),
+              );
+              if (owner)
+                changeLayout((node) =>
+                  updateGroup(node, owner.id, (g) => ({
+                    ...g,
+                    tabs: g.tabs.map((t) =>
+                      t.id === tab.id ? { ...t, deferred: false } : t,
+                    ),
+                  })),
+                );
+            }}
+          >
+            Open {tab.title}
+          </button>
+        </div>
+      );
     if (tab.kind === "terminal" || tab.kind === "agent") {
       const s = data.sessions.find((s) => s.id === tab.subjectId);
       if (!s) return <div className="empty-small">Session unavailable</div>;
@@ -568,8 +705,44 @@ export default function App() {
         />
       );
     }
+    if (tab.kind === "browser") {
+      const browser = data.browsers?.find((b) => b.id === tab.subjectId);
+      if (!browser)
+        return <div className="empty-small">Browser unavailable</div>;
+      return (
+        <BrowserPane
+          handoff={handoff}
+          browser={browser}
+          agents={data.agents.filter((a) => a.projectId === project.id)}
+          sessions={data.sessions}
+          active={active && focusedPane}
+          notify={notify}
+          refresh={refresh}
+        />
+      );
+    }
     if (tab.kind === "logs")
       return <LogsPane id={tab.subjectId!} active={active} {...common} />;
+    if (tab.kind === "notes")
+      return <NotesPane id={tab.subjectId} {...common} />;
+    if (tab.kind === "test")
+      return (
+        <TestPane
+          project={project}
+          active={active && focusedPane}
+          notify={notify}
+          handoff={handoff}
+        />
+      );
+    if (tab.kind === "diagnostics")
+      return (
+        <DiagnosticsPane
+          project={project}
+          active={active && focusedPane}
+          notify={notify}
+          handoff={handoff}
+        />
+      );
     const Component = {
       chat: ChatPane,
       events: EventsPane,
@@ -610,7 +783,7 @@ export default function App() {
           }
         }}
         onDrop={(e) => {
-          const tid = e.dataTransfer.getData("application/termsanity-tab");
+          const tid = dragTabId(e.dataTransfer);
           if (tid) {
             e.preventDefault();
             changeLayout((node) => moveTab(node, tid, g.id));
@@ -660,7 +833,7 @@ export default function App() {
             <Rows2 size={13} />
           </button>
           <button
-            aria-label="Maximize pane"
+            aria-label={maximized === g.id ? "Restore pane" : "Maximize pane"}
             title="Toggle focused pane"
             onClick={() => setMaximized(maximized === g.id ? "" : g.id)}
           >
@@ -723,7 +896,7 @@ export default function App() {
                       key={kind}
                       onClick={() => {
                         setMenu(false);
-                        ["terminal", "agent"].includes(kind)
+                        ["terminal", "agent", "browser"].includes(kind)
                           ? setModal({ type: "new", groupId: g.id, kind })
                           : addTab(g.id, kind);
                       }}
@@ -751,7 +924,10 @@ export default function App() {
                 tabIndex={tab.id === g.active ? 0 : -1}
                 draggable
                 onDragStart={(e) => {
-                  e.dataTransfer.setData("application/termsanity-tab", tab.id);
+                  e.dataTransfer.setData(
+                    "application/termsanity-tab",
+                    JSON.stringify({ tabId: tab.id, projectId: project!.id }),
+                  );
                   e.dataTransfer.effectAllowed = "move";
                 }}
                 onDragOver={(e) => e.preventDefault()}
@@ -759,12 +935,7 @@ export default function App() {
                   e.preventDefault();
                   e.stopPropagation();
                   changeLayout((node) =>
-                    moveTab(
-                      node,
-                      e.dataTransfer.getData("application/termsanity-tab"),
-                      g.id,
-                      i,
-                    ),
+                    moveTab(node, dragTabId(e.dataTransfer), g.id, i),
                   );
                 }}
                 onClick={() => activate(g.id, tab.id)}
@@ -861,7 +1032,9 @@ export default function App() {
                 role="tabpanel"
                 hidden={t.id !== g.active}
               >
-                {content(t, t.id === g.active, focusGroup?.id === g.id)}
+                <ErrorBoundary scope="pane" resetKey={t.id}>
+                  {content(t, t.id === g.active, focusGroup?.id === g.id)}
+                </ErrorBoundary>
               </div>
             ))
           ) : (
@@ -869,12 +1042,17 @@ export default function App() {
               <PanelsTopLeft size={26} />
               <strong>Room for another view</strong>
               <span>Drop a tab here, or add something new.</span>
+              {!data?.sessions.some((s) => s.projectId === project?.id) && (
+                <button onClick={() => setSetupOpen(true)}>
+                  Setup & checks
+                </button>
+              )}
               <div className="empty-options">
                 {kinds.map(([kind, label]) => (
                   <button
                     key={kind}
                     onClick={() =>
-                      ["terminal", "agent"].includes(kind)
+                      ["terminal", "agent", "browser"].includes(kind)
                         ? setModal({ type: "new", groupId: g.id, kind })
                         : addTab(g.id, kind)
                     }
@@ -921,68 +1099,160 @@ export default function App() {
     ["interrupted", "error"].includes(s.state),
   );
   return (
-    <div className="app-shell">
-      <header className="titlebar">
-        <div className="brand">
-          <img
-            className="brand-mark"
-            src={brandMark}
-            alt=""
-            aria-hidden="true"
-          />
-          term<span>sanity</span>
-        </div>
-        <div
-          className="title-drag"
-          data-tauri-drag-region
-          onDoubleClick={() => {
-            if (isTauri()) void getCurrentWindow().toggleMaximize();
-          }}
-        />
-        <span
-          data-testid="service-connection"
-          data-connected={connected}
-          className="connection-pill"
-        >
-          {!connected && (
-            <>
-              <span className="dot yellow" />
-              Reconnecting to terminals…
-            </>
-          )}
-        </span>
-        <div className="window-controls">
-          <button
-            title="Minimize"
-            aria-label="Minimize window"
-            onClick={() => {
-              if (isTauri()) void getCurrentWindow().minimize();
-            }}
-          >
-            <Minus size={13} />
-          </button>
-          <button
-            title="Maximize"
-            aria-label="Maximize window"
-            onClick={() => {
+    <div
+      className={"app-shell" + (focus ? " focus-mode" : "")}
+      data-focus-mode={focus}
+      data-fullscreen={fullscreen}
+    >
+      {
+        <header className="titlebar">
+          <div className="brand">
+            <img
+              className="brand-mark"
+              src={brandMark}
+              alt=""
+              aria-hidden="true"
+            />
+            term<span>sanity</span>
+          </div>
+          <div
+            className="title-drag"
+            data-tauri-drag-region
+            onDoubleClick={() => {
               if (isTauri()) void getCurrentWindow().toggleMaximize();
             }}
+          />
+          <span
+            data-testid="service-connection"
+            data-connected={connected}
+            className="connection-pill"
           >
-            <Square size={11} />
+            {!connected && (
+              <>
+                <span className="dot yellow" />
+                Reconnecting to terminals…
+              </>
+            )}
+          </span>
+          <div className="window-controls">
+            <button
+              aria-label="Enter focus mode"
+              title="Focus mode (Shift+F11)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={toggleFocus}
+            >
+              <Focus size={14} />
+            </button>
+            <button
+              aria-label={fullscreen ? "Exit full screen" : "Enter full screen"}
+              title={
+                fullscreen ? "Exit full screen (F11)" : "Full screen (F11)"
+              }
+              disabled={fullscreenBusy}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void toggleFullscreen()}
+            >
+              {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+            <button
+              title="Minimize"
+              aria-label="Minimize window"
+              onClick={() => {
+                if (isTauri()) void getCurrentWindow().minimize();
+              }}
+            >
+              <Minus size={13} />
+            </button>
+            <button
+              title="Maximize"
+              aria-label="Maximize window"
+              onClick={() => {
+                if (isTauri()) void getCurrentWindow().toggleMaximize();
+              }}
+            >
+              <Square size={11} />
+            </button>
+            <button
+              className="close-window"
+              title="Close window; terminals keep running"
+              aria-label="Close window"
+              onClick={() => {
+                if (isTauri()) void getCurrentWindow().close();
+              }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </header>
+      }
+      {focus && (
+        <div
+          className="focus-controls"
+          role="toolbar"
+          aria-label="Focus controls"
+        >
+          <Focus size={13} />
+          <strong>Focus mode</strong>
+          {!connected && (
+            <span className="focus-reconnecting" role="status">
+              Reconnecting to terminals…
+            </span>
+          )}
+          <span className="focus-project">{project?.name}</span>
+          <button
+            aria-label="Open Scratchpad"
+            title="Open Scratchpad"
+            onClick={() => void createScratchpad()}
+          >
+            <NotebookPen size={13} />
+            Scratchpad
+          </button>
+          <span className="spacer" />
+          <button
+            aria-label={focusBar ? "Hide focus menu" : "Show focus menu"}
+            aria-pressed={focusBar}
+            title="Toggle menu (Ctrl+B)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setFocusBar((v) => !v)}
+          >
+            <PanelTop size={13} />
+            Menu
+          </button>
+          {allGroups.length > 1 && (
+            <button
+              aria-label={
+                maximized ? "Restore all panes" : "Maximize current pane"
+              }
+              onClick={() =>
+                setMaximized(maximized ? "" : focusGroup?.id || "")
+              }
+            >
+              <Maximize2 size={13} />
+              {maximized ? "All panes" : "Current pane"}
+            </button>
+          )}
+          <button
+            aria-label={fullscreen ? "Exit full screen" : "Enter full screen"}
+            title="Toggle full screen (F11)"
+            disabled={fullscreenBusy}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void toggleFullscreen()}
+          >
+            {fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            {fullscreen ? "Windowed" : "Full screen"}
           </button>
           <button
-            className="close-window"
-            title="Close window; terminals keep running"
-            aria-label="Close window"
-            onClick={() => {
-              if (isTauri()) void getCurrentWindow().close();
-            }}
+            aria-label="Exit focus mode"
+            title="Exit focus mode (Shift+F11)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleFocus}
           >
-            <X size={15} />
+            <X size={13} />
+            Exit focus
           </button>
         </div>
-      </header>
-      {data && (
+      )}
+      {data && (!focus || focusBar) && (
         <Menubar
           data={data}
           project={project}
@@ -999,6 +1269,7 @@ export default function App() {
             setModal({ type: "new", groupId: focusGroup.id, kind: "agent" })
           }
           onOpenProject={() => setModal({ type: "project" })}
+          onScratch={() => void createScratchpad()}
           onSearch={() => setPage("search")}
           onNeeds={() => setNeedsOpen(true)}
           onChanges={() => setChanges({ title: project?.name || "Workspace" })}
@@ -1006,7 +1277,16 @@ export default function App() {
           onYaml={() => setModal({ type: "yaml" })}
           onSettings={() => setModal({ type: "settings" })}
           onRecovery={() => setModal({ type: "recovery" })}
+          onSetup={() => setSetupOpen(true)}
+          onTemplates={() => setTemplatesOpen(true)}
           onPage={setPage}
+          fullscreen={fullscreen}
+          fullscreenBusy={fullscreenBusy}
+          focusMode={focus}
+          onFullscreen={() => void toggleFullscreen()}
+          onFocus={toggleFocus}
+          sidebarVisible={sidebar}
+          onSidebar={toggleSidebar}
           refresh={refresh}
           notify={notify}
         />
@@ -1064,58 +1344,23 @@ export default function App() {
           <span className="user-avatar">I</span>
         </nav>
         {sidebar && (
-          <aside className="sidebar">
-            <div className="sidebar-heading">
-              PROJECTS
-              <button
-                title="New project"
-                aria-label="New project"
-                onClick={() => setModal({ type: "project" })}
-              >
-                <Plus size={14} />
-              </button>
-            </div>
-            <div className="project-list">
-              {data?.projects.map((p) => (
-                <button
-                  className={
-                    "project-item " + (p.id === project?.id ? "active" : "")
-                  }
-                  key={p.id}
-                  onClick={() => {
-                    setProjectId(p.id);
-                    setMaximized("");
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setProjectMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      projectId: p.id,
-                    });
-                  }}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === "ContextMenu" ||
-                      (e.key === "F10" && e.shiftKey)
-                    ) {
-                      e.preventDefault();
-                      setProjectMenu({
-                        ...menuPosition(e.currentTarget),
-                        projectId: p.id,
-                      });
-                    }
-                  }}
-                >
-                  <FolderOpen size={15} />
-                  <span>{p.name}</span>
-                  <ChevronDown size={12} />
-                </button>
-              ))}
-            </div>
-            <div className="root-path" title={project?.root}>
-              {project?.root || "Connecting to local service…"}
-            </div>
+          <aside id="project-sidebar" className="sidebar">
+            {data && project && (
+              <ProjectSidebar
+                data={data}
+                selected={project}
+                select={(id) => {
+                  setProjectId(id);
+                  setPage("workspace");
+                  setMaximized("");
+                }}
+                create={(parentId) => setModal({ type: "project", parentId })}
+                tool={openProjectTool}
+                refresh={refresh}
+                notify={notify}
+                moveDrop={dropToProject}
+              />
+            )}
             <div className="sidebar-heading section-heading">
               TERMINALS
               <span>
@@ -1213,8 +1458,8 @@ export default function App() {
                   <button key={s.id} onClick={() => showSession(s)}>
                     <Bot size={13} />
                     <span>
-                      {PROVIDER_LABELS[s.activity?.provider || ""] || s.title}{" "}
-                      · {s.title}
+                      {PROVIDER_LABELS[s.activity?.provider || ""] || s.title} ·{" "}
+                      {s.title}
                     </span>
                     <span
                       className={"session-activity " + state.kind}
@@ -1238,28 +1483,16 @@ export default function App() {
             </button>
             <div className="sidebar-bottom">
               <button
-                className="recovery-card"
+                className={
+                  "recovery-link" + (recovery.length ? " needs-review" : "")
+                }
                 onClick={() => setModal({ type: "recovery" })}
               >
-                <ShieldCheck size={17} />
-                <div>
-                  <strong>
-                    {recovery.length
-                      ? `${recovery.length} sessions to review`
-                      : "Recovery & saved input"}
-                  </strong>
-                  <small>
-                    {
-                      (data?.promptBackups || []).filter(
-                        (b) =>
-                          b.projectId === project?.id &&
-                          b.status === "needs-review",
-                      ).length
-                    }{" "}
-                    saved prompts need review
-                  </small>
-                </div>
-                <ChevronRight size={13} />
+                <ShieldCheck size={13} />
+                <span>Recovery</span>
+                {recovery.length > 0 && (
+                  <small>{recovery.length} to review</small>
+                )}
               </button>
               <button
                 className="palette-trigger"
@@ -1274,18 +1507,26 @@ export default function App() {
         <main>
           <div className="workspace-heading">
             <button
+              ref={sidebarToggle}
               aria-label="Toggle project sidebar"
-              title="Toggle sidebar"
-              onClick={() => setSidebar(!sidebar)}
+              aria-controls="project-sidebar"
+              aria-expanded={sidebar}
+              title={sidebar ? "Hide project sidebar" : "Show project sidebar"}
+              onClick={toggleSidebar}
             >
-              <PanelLeftClose size={16} />
+              {sidebar ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
             </button>
-            <span className="breadcrumb">
-              Workspace
-              <ChevronRight size={12} />
-            </span>
-            <h1>{project?.name || "TermSanity"}</h1>
+            <h1 title={project?.name}>{project?.name || "TermSanity"}</h1>
             <span className="spacer" />
+            <button
+              className="compact-button"
+              aria-label="Templates"
+              title="Workspace templates"
+              onClick={() => setTemplatesOpen(true)}
+            >
+              <LayoutGrid size={13} />
+              <span className="toolbar-label">Templates</span>
+            </button>
             <button
               className="compact-button"
               title="Choose, build, and save workspace layouts"
@@ -1296,11 +1537,12 @@ export default function App() {
             </button>
             <button
               className="compact-button"
+              aria-label="YAML"
               title="Export or import layout and connections"
               onClick={() => setModal({ type: "yaml" })}
             >
               <FileText size={13} />
-              YAML
+              <span className="toolbar-label">YAML</span>
             </button>
             <button
               className="primary small"
@@ -1428,6 +1670,19 @@ export default function App() {
             </button>
             <button
               onClick={() => {
+                setModal({
+                  type: "move",
+                  tab: tabMenu.tab,
+                  groupId: tabMenu.groupId,
+                });
+                setTabMenu(null);
+              }}
+            >
+              <ArrowRightLeft size={13} />
+              Move tab…
+            </button>
+            <button
+              onClick={() => {
                 closeTab(tabMenu.groupId, tabMenu.tab.id);
                 setTabMenu(null);
               }}
@@ -1438,88 +1693,6 @@ export default function App() {
           </div>
         </>
       )}
-      {projectMenu &&
-        (() => {
-          const target = data?.projects.find(
-            (p) => p.id === projectMenu.projectId,
-          );
-          if (!target) return null;
-          return (
-            <>
-              <div
-                className="dismiss-menu"
-                onClick={() => setProjectMenu(null)}
-              />
-              <div
-                className="dropdown context-menu"
-                role="menu"
-                style={{ left: projectMenu.x, top: projectMenu.y }}
-                onKeyDown={menuKeys(() => setProjectMenu(null))}
-              >
-                <div className="menu-label">{target.name.toUpperCase()}</div>
-                {projectMenu.confirm ? (
-                  <div className="menu-confirm">
-                    <p>
-                      Delete <strong>{target.name}</strong> and its tabs, tasks,
-                      notes and history? Running terminals in it are stopped.
-                    </p>
-                    <div>
-                      <button
-                        className="danger"
-                        onClick={() => {
-                          const pid = target.id;
-                          setProjectMenu(null);
-                          void deleteProject(pid);
-                        }}
-                      >
-                        Delete project
-                      </button>
-                      <button
-                        onClick={() =>
-                          setProjectMenu({ ...projectMenu, confirm: false })
-                        }
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {kinds.map(([kind, label], index) => (
-                      <button
-                        key={kind}
-                        autoFocus={index === 0}
-                        onClick={() => openProjectTool(target.id, kind)}
-                      >
-                        <Plus size={13} />
-                        {label}
-                      </button>
-                    ))}
-                    <div className="menu-label">PROJECT</div>
-                    <button
-                      onClick={() => {
-                        setProjectMenu(null);
-                        void duplicateProject(target.id);
-                      }}
-                    >
-                      <FileText size={13} />
-                      Duplicate project
-                    </button>
-                    <button
-                      className="danger"
-                      onClick={() =>
-                        setProjectMenu({ ...projectMenu, confirm: true })
-                      }
-                    >
-                      <X size={13} />
-                      Delete project…
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          );
-        })()}
       <footer className="statusbar">
         {connected && (
           <span title="Running terminal sessions in this project. Closing this window leaves them running.">
@@ -1611,8 +1784,58 @@ export default function App() {
           setModal={setModal}
           focusGroup={focusGroup}
           showSession={showSession}
-          onProjectOpen={(id) => {
+          onSetup={() => {
+            setModal(null);
+            setSetupOpen(true);
+          }}
+          onTemplates={() => {
+            setModal(null);
+            setTemplatesOpen(true);
+          }}
+          fullscreen={fullscreen}
+          focusMode={focus}
+          onFullscreen={() => void toggleFullscreen()}
+          onFocus={toggleFocus}
+          sidebarVisible={sidebar}
+          onSidebar={toggleSidebar}
+          onProjectOpen={(id, groupId) => {
+            if (groupId) setFocused(groupId);
             setProjectId(id);
+            setPage("workspace");
+            setMaximized("");
+          }}
+          beforeMove={settleLayouts}
+          onScratch={() => {
+            setModal(null);
+            void createScratchpad();
+          }}
+        />
+      )}
+      {setupOpen && (
+        <SetupCenter
+          projectId={project?.id}
+          close={() => setSetupOpen(false)}
+          notify={notify}
+          onAgent={(provider) => {
+            if (!focusGroup) return;
+            setSetupOpen(false);
+            setModal({
+              type: "new",
+              groupId: focusGroup.id,
+              kind: "agent",
+              provider,
+            });
+          }}
+        />
+      )}
+      {templatesOpen && (
+        <WorkspaceTemplates
+          project={project}
+          close={() => setTemplatesOpen(false)}
+          notify={notify}
+          created={async (p) => {
+            await refresh();
+            setProjectId(p.id);
             setPage("workspace");
             setMaximized("");
           }}
@@ -1620,6 +1843,14 @@ export default function App() {
       )}
     </div>
   );
+}
+function dragTabId(transfer: DataTransfer) {
+  const raw = transfer.getData("application/termsanity-tab");
+  try {
+    return JSON.parse(raw).tabId || "";
+  } catch {
+    return raw;
+  }
 }
 function StableGroup({
   node,
@@ -1803,7 +2034,17 @@ type DialogProps = {
   setModal: (m: NewDialog) => void;
   focusGroup: Group | undefined;
   showSession: (s: Session) => void;
-  onProjectOpen: (id: string) => void;
+  onProjectOpen: (id: string, groupId?: string) => void;
+  beforeMove: () => Promise<void>;
+  onSetup: () => void;
+  onTemplates: () => void;
+  fullscreen: boolean;
+  focusMode: boolean;
+  onFullscreen: () => void;
+  onFocus: () => void;
+  onScratch: () => void;
+  sidebarVisible: boolean;
+  onSidebar: () => void;
 };
 function Dialog(props: DialogProps) {
   const {
@@ -1820,6 +2061,16 @@ function Dialog(props: DialogProps) {
     focusGroup,
     showSession,
     onProjectOpen,
+    onSetup,
+    onTemplates,
+    fullscreen,
+    focusMode,
+    onFullscreen,
+    onFocus,
+    onScratch,
+    sidebarVisible,
+    onSidebar,
+    beforeMove,
   } = props;
   // New tabs open where the focused shell actually is (OSC 7 sends the live
   // cwd), which is what "open here" means in a terminal workspace.
@@ -1832,19 +2083,28 @@ function Dialog(props: DialogProps) {
     return session?.lastCwd || session?.cwd || "";
   })();
   const [name, setName] = useState(m.type === "rename" ? m.tab.title : ""),
-    [root, setRoot] = useState(inheritedCwd || project.root),
+    [root, setRoot] = useState(
+      (m.type === "new" && project.scratch ? project.root : inheritedCwd) ||
+        project.root,
+    ),
     [kind, setKind] = useState<PaneKind>(
       m.type === "new" ? m.kind : "terminal",
     ),
     [profile, setProfile] = useState("powershell"),
     [exe, setExe] = useState(""),
     [args, setArgs] = useState("[]"),
-    [provider, setProvider] = useState("codex"),
+    [provider, setProvider] = useState(
+      m.type === "new" ? m.provider || "codex" : "codex",
+    ),
     [adapter, setAdapter] = useState("cli"),
     [cliAutomation, setCliAutomation] = useState(
       !!project.cliAutomationDefault,
     ),
-    [cliArgs, setCliArgs] = useState(JSON.stringify(CODEX_DEFAULT_ARGS)),
+    [cliArgs, setCliArgs] = useState(
+      m.type === "new" && m.provider && m.provider !== "codex"
+        ? "[]"
+        : JSON.stringify(CODEX_DEFAULT_ARGS),
+    ),
     [readyPattern, setReadyPattern] = useState(""),
     [text, setText] = useState(m.type === "handoff" ? m.text : ""),
     [targets, setTargets] = useState<string[]>(
@@ -1858,8 +2118,124 @@ function Dialog(props: DialogProps) {
     [yaml, setYaml] = useState(""),
     [preview, setPreview] = useState<any>(null),
     [auto, setAuto] = useState(false),
-    [mcpAgent, setMcpAgent] = useState("");
+    [mcpAgent, setMcpAgent] = useState(""),
+    [browserKind, setBrowserKind] = useState<BrowserKind>("chrome"),
+    [startUrl, setStartUrl] = useState(""),
+    [agentic, setAgentic] = useState(false),
+    [browserAgent, setBrowserAgent] = useState(""),
+    [existingProfile, setExistingProfile] = useState(""),
+    [extensions, setExtensions] = useState(false),
+    [moveTo, setMoveTo] = useState(m.type === "move" ? m.to || project.id : ""),
+    [moveGroup, setMoveGroup] = useState(""),
+    [moveNewPane, setMoveNewPane] = useState<"row" | "column">("row"),
+    [moveRestart, setMoveRestart] = useState(true),
+    [movePosition, setMovePosition] = useState("end");
   const idempotency = useRef(uid());
+  const [profiles, setProfiles] = useState<ShellProfile[]>([]),
+    [setup, setSetup] = useState<SetupReport | null>(null),
+    [launchNow, setLaunchNow] = useState(true);
+  const [resumeExisting, setResumeExisting] = useState(false),
+    [resumeText, setResumeText] = useState(""),
+    [resumeTouched, setResumeTouched] = useState(false),
+    [resumeMatch, setResumeMatch] = useState<{
+      nativeId: string;
+      title?: string;
+      cwd?: string;
+    } | null>(null);
+  const resumeEdits = useRef({ name: false, root: false });
+  const launchPreference = useRef<boolean | undefined>(undefined);
+  const initialRoot = useRef(root);
+  const canResume = kind === "agent" && resumeProviders.includes(provider);
+  const resumeChoice = canResume && resumeExisting
+    ? parseResumeInput(provider, resumeText)
+    : {};
+  const resumeError = resumeTouched ? resumeChoice.error : undefined;
+  const matchedTitle = resumeMatch?.nativeId === resumeChoice.nativeId
+    ? resumeMatch?.title
+    : undefined;
+  function toggleResume(enabled: boolean) {
+    setResumeExisting(enabled);
+    setResumeTouched(false);
+    if (!enabled) {
+      setResumeText("");
+      setResumeMatch(null);
+      if (!resumeEdits.current.name) setName("");
+      if (!resumeEdits.current.root) setRoot(initialRoot.current);
+    }
+  }
+  function changeProvider(next: string, resetResume = true) {
+    setProvider(next);
+    setCliArgs(next === "codex" ? JSON.stringify(CODEX_DEFAULT_ARGS) : "[]");
+    if (next === "generic") setProfile("custom");
+    if (next !== "codex") setAdapter("cli");
+    if (resetResume) toggleResume(false);
+  }
+  function updateResume(value: string, pasted = false) {
+    const parsed = parseResumeInput(provider, value);
+    setResumeTouched(pasted);
+    if (parsed.nativeId) {
+      if (parsed.provider && parsed.provider !== provider)
+        changeProvider(parsed.provider, false);
+      setResumeText(parsed.nativeId);
+    } else setResumeText(value);
+  }
+  useEffect(() => {
+    setResumeMatch(null);
+    if (!canResume || !resumeExisting || !resumeChoice.nativeId) return;
+    let disposed = false;
+    const timer = setTimeout(() => {
+      void rpc<{ nativeId: string; title?: string; cwd?: string }>(
+        "session.resolveResume", { provider, input: resumeChoice.nativeId },
+      ).then((result) => {
+        if (disposed) return;
+        setResumeMatch(result);
+        if (!resumeEdits.current.name)
+          setName(result.title?.slice(0, 120) || "");
+        if (!resumeEdits.current.root)
+          setRoot(result.cwd || initialRoot.current);
+      }).catch(() => {});
+    }, 150);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [canResume, resumeExisting, resumeChoice.nativeId, provider]);
+  useEffect(() => {
+    if (m.type !== "new") return;
+    let disposed = false;
+    void rpc<ShellProfile[]>("shell.profiles")
+      .then((p) => {
+        if (!disposed) setProfiles(p);
+      })
+      .catch((e) => {
+        if (!disposed) setError(e.message);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (m.type !== "new" || kind !== "agent") return;
+    setLaunchNow(launchPreference.current ?? true);
+    if (provider === "generic") {
+      setSetup(null);
+      return;
+    }
+    let disposed = false;
+    void rpc<SetupReport>("setup.inspect", { projectId: project.id })
+      .then((value) => {
+        if (disposed) return;
+        setSetup(value);
+        setLaunchNow(launchPreference.current ??
+          (value.checks.find((c) => c.id === provider)?.status === "ready"));
+      })
+      .catch((e) => {
+        if (!disposed) setError(e.message);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [provider, kind]);
   const agents = data.agents.filter((a) => a.projectId === project.id);
   const formRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1898,6 +2274,35 @@ function Dialog(props: DialogProps) {
         .then(setAuto)
         .catch(() => {});
   }, []);
+  // Destination choices for a tab move: a pane in the target project, or a new
+  // pane beside/below one of them.
+  const moves = data.projects;
+  const moveTarget = data.projects.find((p) => p.id === moveTo);
+  const moveSession =
+    m.type === "move"
+      ? data.sessions.find((s) => s.id === m.tab.subjectId)
+      : undefined;
+  const moveOwnFiles =
+    !!moveSession?.workspaceFolder ||
+    !!(
+      project.scratch &&
+      moveSession?.cwd.startsWith(
+        project.root + (project.root.includes("\\") ? "\\" : "/"),
+      )
+    );
+  const moveGroups = moveTarget ? groups(moveTarget.layout) : [];
+  useEffect(() => {
+    if (m.type !== "move") return;
+    const target = data.projects.find((p) => p.id === moveTo);
+    setMoveGroup(
+      target
+        ? target.id === project.id && m.type === "move"
+          ? groups(target.layout).find((g) => g.id !== m.groupId)?.id || ""
+          : groups(target.layout)[0]?.id || ""
+        : "",
+    );
+    setMovePosition("end");
+  }, [moveTo]);
   async function act(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -1916,7 +2321,10 @@ function Dialog(props: DialogProps) {
         multiple: false,
         defaultPath: root,
       });
-      if (path) setRoot(path as string);
+      if (path) {
+        resumeEdits.current.root = true;
+        setRoot(path as string);
+      }
     } else
       notify(
         "Enter an absolute folder path. Native folder picker is available in the desktop app.",
@@ -1924,28 +2332,77 @@ function Dialog(props: DialogProps) {
   }
   async function create() {
     if (m.type !== "new") return;
+    if (kind === "browser") {
+      const created = await rpc<Browser>("browser.create", {
+        projectId: project.id,
+        browser: browserKind,
+        url: startUrl.trim() || "about:blank",
+        agentic,
+        agentId: agentic ? browserAgent || undefined : undefined,
+        userDataDir: existingProfile.trim() || undefined,
+        extensions,
+        name: name.trim() || undefined,
+        // Screencast frames are rendered at this scale, so the pane is sharp.
+        scale: Math.min(2, Math.max(1, window.devicePixelRatio || 1)),
+      });
+      await refresh();
+      addTab(
+        m.groupId,
+        "browser",
+        `${browserKind === "edge" ? "Edge" : "Chrome"} · ${created.name}`,
+        created.id,
+      );
+      close();
+      return;
+    }
     if (!["terminal", "agent"].includes(kind)) {
       addTab(m.groupId, kind, name || undefined);
       close();
       return;
     }
-    const executables: Record<string, string> = {
-      powershell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-      windows: "powershell.exe",
-      cmd: "cmd.exe",
-      wsl: "wsl.exe",
-      ssh: "ssh.exe",
-    };
+    const executables = Object.fromEntries(
+      profiles.filter((p) => p.executable).map((p) => [p.id, p.executable!]),
+    );
+    if (kind === "terminal" && profile !== "custom" && !executables[profile])
+      throw new Error(
+        "This shell is not available. Open Setup & checks or choose another shell.",
+      );
+    function argumentsArray(value: string, label: string) {
+      try {
+        const parsed = JSON.parse(value);
+        if (!Array.isArray(parsed) || parsed.some((x) => typeof x !== "string"))
+          throw new Error();
+        return parsed;
+      } catch {
+        throw new Error(label + " must be a JSON array of strings.");
+      }
+    }
     const customArgs =
       profile === "custom" ||
       profile === "ssh" ||
       (kind === "agent" && provider === "generic")
-        ? JSON.parse(args)
+        ? argumentsArray(args, "Arguments")
         : [];
+    const resume = canResume && resumeExisting ? resumeChoice.nativeId : undefined;
+    if (canResume && resumeExisting && !resume)
+      throw new Error(resumeChoice.error || "Paste a chat ID to resume.");
+    let workingRoot = root, displayName = name.trim();
+    if (resume) {
+      try {
+        // A quick Add click can beat the background lookup. Resolve before
+        // creating so the saved folder/name match the chat in that case too.
+        const match = resumeMatch?.nativeId === resume ? resumeMatch
+          : await rpc<{nativeId:string;title?:string;cwd?:string}>(
+              "session.resolveResume", {provider,input:resume},
+            );
+        if (!resumeEdits.current.root && match.cwd) workingRoot = match.cwd;
+        if (!resumeEdits.current.name && match.title) displayName = match.title.slice(0,120);
+      } catch {}
+    }
     const session = await rpc<Session>("session.create", {
       projectId: project.id,
       title:
-        name.trim() ||
+        displayName ||
         (kind === "agent"
           ? `${provider[0].toUpperCase() + provider.slice(1)} agent`
           : profile === "powershell"
@@ -1953,26 +2410,29 @@ function Dialog(props: DialogProps) {
             : profile === "windows"
               ? "Windows PowerShell"
               : profile.toUpperCase()),
-      cwd: root,
+      cwd: workingRoot,
       executable:
         profile === "custom" || (kind === "agent" && provider === "generic")
           ? exe
-          : executables[profile],
+          : executables[profile] || "powershell.exe",
       args: customArgs,
       recovery: kind === "agent" ? "prompt" : "relaunch",
       provider: kind === "agent" ? provider : undefined,
       adapter: kind === "agent" ? adapter : undefined,
       cliAutomation: kind === "agent" ? cliAutomation : undefined,
-      cliArgs: kind === "agent" ? JSON.parse(cliArgs) : undefined,
+      cliArgs:
+        kind === "agent" ? argumentsArray(cliArgs, "CLI arguments") : undefined,
       cliReadyPattern:
         kind === "agent" && readyPattern ? readyPattern : undefined,
+      resume,
     });
     await refresh();
     addTab(m.groupId, kind, session.title, session.id);
     close();
-    if (kind !== "agent" || adapter !== "app-server")
+    if (kind !== "agent" || (adapter !== "app-server" && launchNow))
       void rpc(kind === "agent" ? "session.launchAgent" : "session.start", {
         id: session.id,
+        ...(resume ? { intent: "resume" } : {}),
       }).catch((e) => notify(e.message));
   }
   const titles = {
@@ -1984,8 +2444,40 @@ function Dialog(props: DialogProps) {
     handoff: "Review task handoff",
     yaml: "Workspace YAML",
     rename: "Rename tab",
+    move: "Move tab",
   };
   const commands = [
+    ...(!focusMode ? [{
+      label: sidebarVisible ? "Hide project sidebar" : "Show project sidebar",
+      shortcut: "",
+      icon: sidebarVisible ? PanelLeftClose : PanelLeftOpen,
+      run: () => { close(); onSidebar(); },
+    }] : []),
+    {
+      label: fullscreen ? "Exit full screen" : "Enter full screen",
+      shortcut: "F11",
+      icon: Maximize2,
+      run: () => {
+        close();
+        onFullscreen();
+      },
+    },
+    {
+      label: focusMode ? "Exit focus mode" : "Enter focus mode",
+      shortcut: "Shift F11",
+      icon: Focus,
+      run: () => {
+        close();
+        onFocus();
+      },
+    },
+    {
+      label: "Workspace templates",
+      shortcut: "",
+      icon: LayoutGrid,
+      run: onTemplates,
+    },
+    { label: "Setup & checks", shortcut: "", icon: ListChecks, run: onSetup },
     {
       label: "Arrange workspace",
       shortcut: "",
@@ -2007,6 +2499,40 @@ function Dialog(props: DialogProps) {
       run: () =>
         focusGroup &&
         setModal({ type: "new", groupId: focusGroup.id, kind: "agent" }),
+    },
+    {
+      label: "Open Scratchpad",
+      shortcut: "",
+      icon: NotebookPen,
+      run: onScratch,
+    },
+    {
+      label: "Move active tab to another project",
+      shortcut: "",
+      icon: ArrowRightLeft,
+      run: () => {
+        const tab = focusGroup?.tabs.find((t) => t.id === focusGroup.active);
+        if (tab && focusGroup)
+          setModal({ type: "move", tab, groupId: focusGroup.id });
+      },
+    },
+    {
+      label: "Run project tests",
+      shortcut: "",
+      icon: FlaskConical,
+      run: () => {
+        if (focusGroup) addTab(focusGroup.id, "test");
+        close();
+      },
+    },
+    {
+      label: "Show project problems",
+      shortcut: "",
+      icon: ListChecks,
+      run: () => {
+        if (focusGroup) addTab(focusGroup.id, "diagnostics");
+        close();
+      },
     },
     {
       label: "Split pane side by side",
@@ -2082,7 +2608,8 @@ function Dialog(props: DialogProps) {
     <div
       className="modal-backdrop"
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget && !(busy && m.type === "move"))
+          close();
       }}
     >
       <div
@@ -2096,10 +2623,21 @@ function Dialog(props: DialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="dialog-title"
+        aria-busy={busy}
+        onKeyDown={(e) => {
+          if (busy && m.type === "move" && e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
       >
         <div className="dialog-header">
           <h2 id="dialog-title">{titles[m.type]}</h2>
-          <button aria-label="Close dialog" onClick={close}>
+          <button
+            aria-label="Close dialog"
+            onClick={close}
+            disabled={busy && m.type === "move"}
+          >
             <X size={17} />
           </button>
         </div>
@@ -2163,9 +2701,108 @@ function Dialog(props: DialogProps) {
                       : "Optional display name"
                   }
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    resumeEdits.current.name = true;
+                    setName(e.target.value);
+                  }}
                 />
               </label>
+              {kind === "browser" && (
+                <>
+                  <div className="form-row">
+                    <label className="field">
+                      Browser
+                      <select
+                        aria-label="Browser engine"
+                        value={browserKind}
+                        onChange={(e) =>
+                          setBrowserKind(e.target.value as BrowserKind)
+                        }
+                      >
+                        <option value="chrome">Google Chrome</option>
+                        <option value="edge">Microsoft Edge</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      Start page
+                      <input
+                        placeholder="Optional address"
+                        value={startUrl}
+                        onChange={(e) => setStartUrl(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label className="field">
+                    Profile folder (optional)
+                    <div className="path-field">
+                      <input
+                        value={existingProfile}
+                        placeholder="Defaults to a new folder this workspace owns"
+                        onChange={(e) => setExistingProfile(e.target.value)}
+                      />
+                      <button
+                        aria-label="Browse profile folder"
+                        onClick={() => {
+                          void (async () => {
+                            if (!isTauri())
+                              return notify(
+                                "Enter an absolute folder path. The native picker is available in the desktop app.",
+                              );
+                            const path = await open({
+                              directory: true,
+                              multiple: false,
+                            });
+                            if (path) setExistingProfile(path as string);
+                          })();
+                        }}
+                      >
+                        <FolderOpen size={16} />
+                      </button>
+                    </div>
+                  </label>
+                  {existingProfile.trim() && (
+                    <label className="field checkbox-field">
+                      <input
+                        type="checkbox"
+                        checked={extensions}
+                        onChange={(e) => setExtensions(e.target.checked)}
+                      />
+                      Load extensions (they can read every page this pane opens)
+                    </label>
+                  )}
+                  <label className="field checkbox-field">
+                    <input
+                      type="checkbox"
+                      checked={agentic}
+                      onChange={(e) => setAgentic(e.target.checked)}
+                    />
+                    Let an agent drive this browser
+                  </label>
+                  {agentic && (
+                    <label className="field">
+                      Linked agent
+                      <select
+                        aria-label="Linked agent"
+                        value={browserAgent}
+                        onChange={(e) => setBrowserAgent(e.target.value)}
+                      >
+                        <option value="">Choose an agent</option>
+                        {agents.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} · {a.provider}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <p className="dialog-intro">
+                    Runs headless inside this window, so nothing opens on your
+                    desktop or taskbar. Open it now and sign in once; the
+                    profile keeps those logins. Link an agent here or later and
+                    it drives this same page.
+                  </p>
+                </>
+              )}
               {["terminal", "agent"].includes(kind) && (
                 <>
                   {kind === "agent" && (
@@ -2175,17 +2812,7 @@ function Dialog(props: DialogProps) {
                         <select
                           aria-label="Provider"
                           value={provider}
-                          onChange={(e) => {
-                            setProvider(e.target.value);
-                            setCliArgs(
-                              e.target.value === "codex"
-                                ? JSON.stringify(CODEX_DEFAULT_ARGS)
-                                : "[]",
-                            );
-                            if (e.target.value === "generic")
-                              setProfile("custom");
-                            if (e.target.value !== "codex") setAdapter("cli");
-                          }}
+                          onChange={(e) => changeProvider(e.target.value)}
                         >
                           <option value="codex">Codex</option>
                           <option value="claude">Claude Code</option>
@@ -2211,6 +2838,67 @@ function Dialog(props: DialogProps) {
                       </label>
                     </div>
                   )}
+                  {canResume && (
+                    <div className="add-agent-resume">
+                      <label className="checkbox-field">
+                        <input
+                          type="checkbox"
+                          checked={resumeExisting}
+                          onChange={(e) => toggleResume(e.target.checked)}
+                        />
+                        Resume existing chat
+                      </label>
+                      {resumeExisting && (
+                        <div className="add-agent-resume-input">
+                          <input
+                            autoFocus
+                            aria-label="Chat to resume"
+                            aria-describedby="add-resume-hint"
+                            aria-invalid={!!resumeError}
+                            placeholder="Paste a chat ID or resume command"
+                            value={resumeText}
+                            maxLength={32000}
+                            onChange={(e) => updateResume(e.target.value)}
+                            onBlur={() => setResumeTouched(true)}
+                            onPaste={(e) => {
+                              e.preventDefault();
+                              updateResume(e.clipboardData.getData("text/plain"), true);
+                            }}
+                          />
+                          <small id="add-resume-hint" className={resumeError ? "resume-input-error" : ""}>
+                            {resumeError || (matchedTitle ? (
+                              <><Check size={12} /><span title={matchedTitle}>{matchedTitle}</span></>
+                            ) : "You can paste the full terminal output, too.")}
+                          </small>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {kind === "agent" && adapter === "cli" && (
+                    <>
+                      <label className="field checkbox-field">
+                        <input
+                          type="checkbox"
+                          checked={launchNow}
+                          onChange={(e) => {
+                            launchPreference.current = e.target.checked;
+                            setLaunchNow(e.target.checked);
+                          }}
+                        />
+                        Start after adding
+                      </label>
+                      {setup?.checks.find((c) => c.id === provider)?.status ===
+                        "missing" && (
+                        <div className="setup-inline">
+                          <span>
+                            {PROVIDER_LABELS[provider]} is not installed. Add a
+                            planned tab, or install the CLI first.
+                          </span>
+                          <button onClick={onSetup}>Open setup</button>
+                        </div>
+                      )}
+                    </>
+                  )}
                   {adapter === "cli" && kind !== "agent" && (
                     <label className="field">
                       Shell profile
@@ -2219,11 +2907,16 @@ function Dialog(props: DialogProps) {
                         value={profile}
                         onChange={(e) => setProfile(e.target.value)}
                       >
-                        <option value="powershell">PowerShell 7</option>
-                        <option value="windows">Windows PowerShell</option>
-                        <option value="cmd">Command Prompt</option>
-                        <option value="wsl">WSL</option>
-                        <option value="ssh">SSH</option>
+                        {profiles.map((p) => (
+                          <option
+                            key={p.id}
+                            value={p.id}
+                            disabled={!p.available}
+                          >
+                            {p.label}
+                            {!p.available ? " · not installed" : ""}
+                          </option>
+                        ))}
                         <option value="custom">Custom executable</option>
                       </select>
                     </label>
@@ -2301,7 +2994,10 @@ function Dialog(props: DialogProps) {
                     <div className="path-field">
                       <input
                         value={root}
-                        onChange={(e) => setRoot(e.target.value)}
+                        onChange={(e) => {
+                          resumeEdits.current.root = true;
+                          setRoot(e.target.value);
+                        }}
                       />
                       <button
                         aria-label="Choose working directory"
@@ -2318,7 +3014,10 @@ function Dialog(props: DialogProps) {
                         {root !== inheritedCwd && (
                           <button
                             type="button"
-                            onClick={() => setRoot(inheritedCwd)}
+                            onClick={() => {
+                              resumeEdits.current.root = true;
+                              setRoot(inheritedCwd);
+                            }}
                           >
                             Open here instead
                           </button>
@@ -2330,7 +3029,9 @@ function Dialog(props: DialogProps) {
                     <div className="info-box">
                       <Bot size={16} />
                       <span>
-                        {adapter === "cli"
+                        {canResume && resumeExisting
+                          ? "Continue the saved chat with your current delivery settings."
+                          : adapter === "cli"
                           ? `Launches ${provider === "generic" ? "your custom CLI" : provider} directly. Automatic delivery pastes and submits prompts one at a time. Switch to Manual CLI for approvals, login, or direct interaction; the process keeps running.`
                           : "Codex must be installed and signed in. Starts paused. Orchestrated mode runs queued tasks, with command approvals sent back to you."}
                       </span>
@@ -2346,6 +3047,12 @@ function Dialog(props: DialogProps) {
                 A project keeps its own terminals, nested tabs, tasks, and
                 conversation references.
               </p>
+              {m.parentId && (
+                <div className="setup-inline">
+                  Sub-project of {projectTrail(data.projects, m.parentId)}.
+                  Connections can link agents in both directions.
+                </div>
+              )}
               <label className="field">
                 Project name
                 <input
@@ -2370,6 +3077,129 @@ function Dialog(props: DialogProps) {
                   </button>
                 </div>
               </label>
+            </>
+          )}
+          {m.type === "move" && (
+            <>
+              <p className="dialog-intro">
+                Choose a workspace and pane. Tabs keep their history, saved
+                input and queued work.
+              </p>
+              {moves.length ? (
+                <>
+                  <label className="field">
+                    Project
+                    <select
+                      autoFocus
+                      aria-label="Project"
+                      value={moveTo}
+                      onChange={(e) => setMoveTo(e.target.value)}
+                    >
+                      {moves.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.scratch
+                            ? "Scratchpad"
+                            : projectTrail(data.projects, p.id)}
+                          {p.id === project.id ? " (current)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {moveTarget && (
+                    <PaneDestinationPicker
+                      layout={moveTarget.layout}
+                      selected={moveGroup}
+                      current={moveTo === project.id ? m.groupId : undefined}
+                      onSelect={(id) => {
+                        setMoveGroup(id);
+                        setMovePosition("end");
+                      }}
+                    />
+                  )}
+                  {!moveGroup && (
+                    <label className="field">
+                      New pane direction
+                      <select
+                        aria-label="New pane direction"
+                        value={moveNewPane}
+                        onChange={(e) =>
+                          setMoveNewPane(e.target.value as "row" | "column")
+                        }
+                      >
+                        <option value="row">
+                          Beside Pane {moveGroups.length}
+                        </option>
+                        <option value="column">
+                          Below Pane {moveGroups.length}
+                        </option>
+                      </select>
+                    </label>
+                  )}
+                  {moveGroup && (
+                    <label className="field">
+                      Tab position
+                      <select
+                        aria-label="Tab position"
+                        value={movePosition}
+                        onChange={(e) => setMovePosition(e.target.value)}
+                      >
+                        <option value="end">After the last tab</option>
+                        {moveGroups
+                          .find((g) => g.id === moveGroup)
+                          ?.tabs.filter((t) => t.id !== m.tab.id)
+                          .map((t, i) => (
+                            <option key={t.id} value={i}>
+                              Before {t.title}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                  {moveTo !== project.id &&
+                    ["terminal", "agent"].includes(m.tab.kind) && (
+                      <>
+                        <div className="move-summary">
+                          <FolderOpen size={16} />
+                          <div>
+                            <strong>
+                              {moveOwnFiles
+                                ? "Working files move with this tab"
+                                : "Working directory changes"}
+                            </strong>
+                            <p>
+                              {moveOwnFiles
+                                ? "The tab's private folder moves into the destination. Existing folders are never overwritten."
+                                : "Shared project files stay in their current folder. The terminal opens in the destination project's folder."}
+                            </p>
+                            <code title={moveTarget?.root}>
+                              {moveTarget?.root}
+                            </code>
+                          </div>
+                        </div>
+                        <label className="checkbox-field">
+                          <input
+                            type="checkbox"
+                            checked={moveRestart}
+                            onChange={(e) => setMoveRestart(e.target.checked)}
+                          />
+                          Resume after move if currently running
+                        </label>
+                        <p className="setup-privacy">
+                          The process restarts to apply the new folder. Agents
+                          resume their exact chat; busy agents wait for you to
+                          finish or stop them. Saved drafts are kept for review.
+                        </p>
+                      </>
+                    )}
+                </>
+              ) : (
+                <div className="info-box">
+                  <FolderOpen size={16} />
+                  <span>
+                    Create a project first, then this tab can move into it.
+                  </span>
+                </div>
+              )}
             </>
           )}
           {m.type === "rename" && (
@@ -2448,6 +3278,27 @@ function Dialog(props: DialogProps) {
           )}
           {m.type === "recovery" && (
             <>
+              {data.workspaceMoves
+                ?.filter(
+                  (move) =>
+                    move.projectId === project.id ||
+                    move.fromProject === project.id,
+                )
+                .map((move) => (
+                  <div className="info-box" key={move.id}>
+                    <AlertTriangle size={16} />
+                    <div>
+                      <strong>File move needs review</strong>
+                      <p>{move.error || "A file migration is in progress."}</p>
+                      <p>
+                        Source: <code>{move.source}</code>
+                      </p>
+                      <p>
+                        Destination: <code>{move.destination}</code>
+                      </p>
+                    </div>
+                  </div>
+                ))}
               <div className="recovery-explanation">
                 <ShieldCheck size={24} />
                 <div>
@@ -2550,11 +3401,20 @@ function Dialog(props: DialogProps) {
                       </button>
                       {s.state !== "running" && (
                         <button
-                          title="Start fresh shell"
-                          aria-label={`Start ${s.title}`}
+                          title={
+                            s.agentId
+                              ? "Resume saved conversation"
+                              : "Start fresh shell"
+                          }
+                          aria-label={`${s.agentId ? "Resume" : "Start"} ${s.title}`}
                           onClick={() =>
                             void act(async () => {
-                              await rpc("session.start", { id: s.id });
+                              await rpc(
+                                s.agentId
+                                  ? "session.launchAgent"
+                                  : "session.start",
+                                { id: s.id },
+                              );
                               await refresh();
                             })
                           }
@@ -2573,7 +3433,12 @@ function Dialog(props: DialogProps) {
           )}
           {m.type === "settings" && (
             <>
-              <AppearanceSection data={data} notify={notify} refresh={refresh} />
+              <UpdatesSection />
+              <AppearanceSection
+                data={data}
+                notify={notify}
+                refresh={refresh}
+              />
               <NotificationsSection
                 data={data}
                 notify={notify}
@@ -2675,6 +3540,18 @@ function Dialog(props: DialogProps) {
               <div className="settings-section">
                 <h3>Keyboard & controls</h3>
                 <div className="shortcut-row">
+                  <span>Full screen</span>
+                  <kbd>F11</kbd>
+                </div>
+                <div className="shortcut-row">
+                  <span>Focus mode</span>
+                  <kbd>⇧ F11</kbd>
+                </div>
+                <div className="shortcut-row">
+                  <span>Show / hide menu in focus mode</span>
+                  <kbd>Ctrl B</kbd>
+                </div>
+                <div className="shortcut-row">
                   <span>New tab in focused pane</span>
                   <kbd>Ctrl T</kbd>
                 </div>
@@ -2707,14 +3584,20 @@ function Dialog(props: DialogProps) {
                   <kbd>Ctrl + · Ctrl − · Ctrl 0</kbd>
                 </div>
                 <div className="shortcut-row">
-                  <span>Copy / paste in terminal</span>
-                  <kbd>Ctrl ⇧ C / V</kbd>
+                  <span>Copy selected terminal text</span>
+                  <kbd>Ctrl C · Ctrl ⇧ C</kbd>
+                </div>
+                <div className="shortcut-row">
+                  <span>Paste in terminal</span>
+                  <kbd>Ctrl ⇧ V</kbd>
                 </div>
                 <div className="shortcut-row">
                   <span>Agent composer</span>
                   <kbd>Enter · ⇧ Enter · Ctrl Enter</kbd>
                 </div>
                 <p>
+                  Ctrl+C copies selected text; without a selection it interrupts
+                  the running command. Ctrl+Shift+C always takes the copy path.
                   Enter sends a prompt; Shift+Enter adds a line; Ctrl+Enter
                   holds it in the workspace queue. Right-click, double-click or
                   press F2 on a tab to rename it, and Shift+F10 opens the same
@@ -2724,6 +3607,34 @@ function Dialog(props: DialogProps) {
               </div>
               <div className="settings-section">
                 <h3>Agent tools via MCP</h3>
+                <div className="settings-actions">
+                  {(["burst", "perMinute"] as const).map((name) => (
+                    <label key={name}>
+                      {name === "burst"
+                        ? "Tool burst limit"
+                        : "Tool calls per minute"}
+                      <input
+                        type="number"
+                        aria-label={
+                          name === "burst"
+                            ? "MCP burst limit"
+                            : "MCP calls per minute"
+                        }
+                        min={1}
+                        max={name === "burst" ? 200 : 2000}
+                        defaultValue={data.settings.mcp[name]}
+                        onBlur={(e) =>
+                          void act(async () => {
+                            await rpc("settings.update", {
+                              mcp: { [name]: Number(e.target.value) },
+                            });
+                            await refresh();
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
                 <p>
                   A scoped credential lets an agent use durable tasks and
                   messages. Draw directed connections to grant permissions.
@@ -2806,6 +3717,13 @@ function Dialog(props: DialogProps) {
                 the same project. Sessions and agent identities must already
                 exist.
               </p>
+              <div className="setup-inline">
+                <span>
+                  This configuration includes local paths and CLI options. Use a
+                  workspace template to share an arrangement.
+                </span>
+                <button onClick={onTemplates}>Share a template</button>
+              </div>
               <div className="settings-actions">
                 <button
                   onClick={() =>
@@ -2876,20 +3794,32 @@ function Dialog(props: DialogProps) {
         </div>
         {m.type !== "palette" && (
           <div className="dialog-footer">
-            <button onClick={close}>
+            <button onClick={close} disabled={busy && m.type === "move"}>
               {["settings", "recovery"].includes(m.type) ? "Done" : "Cancel"}
             </button>
             <span className="spacer" />
             {m.type === "new" && (
               <button
                 className="primary"
-                disabled={busy || (profile === "custom" && !exe.trim())}
+                disabled={
+                  busy ||
+                  (canResume && resumeExisting && !resumeChoice.nativeId) ||
+                  (kind === "terminal" &&
+                    profile !== "custom" &&
+                    !profiles.find((p) => p.id === profile)?.available) ||
+                  (profile === "custom" && !exe.trim()) ||
+                  (kind === "browser" && agentic && !browserAgent)
+                }
                 onClick={() => void act(create)}
               >
                 <Plus size={14} />
                 {busy
                   ? "Creating…"
-                  : "Add " + (kind === "agent" ? "agent" : "tab")}
+                  : kind === "browser"
+                    ? "Open browser"
+                    : kind === "agent" && !launchNow
+                      ? "Add planned agent"
+                      : "Add " + (kind === "agent" ? "agent" : "tab")}
               </button>
             )}
             {m.type === "project" && (
@@ -2901,6 +3831,7 @@ function Dialog(props: DialogProps) {
                     const created = await rpc<Project>("project.create", {
                       name,
                       root,
+                      parentId: m.parentId,
                     });
                     await refresh();
                     onProjectOpen(created.id);
@@ -2917,7 +3848,46 @@ function Dialog(props: DialogProps) {
                 }
               >
                 <FolderOpen size={14} />
-                Create workspace
+                Create project
+              </button>
+            )}
+            {m.type === "move" && (
+              <button
+                className="primary"
+                disabled={busy || !moveTo || !moves.length}
+                onClick={() =>
+                  void act(async () => {
+                    await beforeMove();
+                    const snap = await rpc<Snapshot>("snapshot");
+                    const result = await rpc<any>("tab.move", {
+                      fromRevision: snap.projects.find(
+                        (p) => p.id === project.id,
+                      )?.revision,
+                      toRevision: snap.projects.find((p) => p.id === moveTo)
+                        ?.revision,
+                      from: project.id,
+                      to: moveTo,
+                      tabId: m.tab.id,
+                      groupId: moveGroup || moveGroups.at(-1)?.id,
+                      newPane: moveGroup ? undefined : moveNewPane,
+                      restart: moveRestart,
+                      index:
+                        movePosition === "end"
+                          ? undefined
+                          : Number(movePosition),
+                    });
+                    await refresh();
+                    onProjectOpen(result.projectId, result.groupId);
+                    close();
+                    notify(
+                      result.warning ||
+                        `Moved ${m.tab.title} to ${moves.find((p) => p.id === moveTo)?.name}`,
+                    );
+                  })
+                }
+              >
+                <ArrowRightLeft size={14} />
+                {busy ? "Moving…" : "Move tab"}
               </button>
             )}
             {m.type === "rename" && (

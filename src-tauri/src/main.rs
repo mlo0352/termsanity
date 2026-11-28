@@ -3,8 +3,6 @@
 use std::os::windows::process::CommandExt;
 use std::{
     fs,
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream},
     path::PathBuf,
     process::{Command, Stdio},
     time::Duration,
@@ -12,8 +10,22 @@ use std::{
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 #[cfg(not(debug_assertions))]
 static RUNTIME_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime.zip"));
+#[cfg(not(debug_assertions))]
+static RUNTIME_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/runtime-manifest.json"));
+mod runtime_integrity;
+mod startup;
+use startup::{healthy, shutdown_old_service};
+static BOOTSTRAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn data_dir() -> PathBuf {
+    #[cfg(feature = "updater-test")]
+    if let Some(path) = option_env!("TERMSANITY_UPDATE_TEST_DATA") {
+        return PathBuf::from(path);
+    }
+    let args: Vec<_> = std::env::args_os().collect();
+    if let Some(pair) = args.windows(2).find(|p| p[0] == "--data") {
+        return PathBuf::from(&pair[1]);
+    }
     std::env::var_os("TERMSANITY_DATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -21,7 +33,7 @@ fn data_dir() -> PathBuf {
         })
 }
 #[cfg(debug_assertions)]
-fn runtime(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn runtime() -> Result<PathBuf, String> {
     Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -29,11 +41,24 @@ fn runtime(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(debug_assertions))]
-fn runtime(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn runtime() -> Result<PathBuf, String> {
     let base = data_dir().join("runtime");
     let target = base.join(env!("TERMSANITY_RUNTIME_ID"));
-    if target.join(".ready").is_file() {
+    if target.join(".ready").is_file() && runtime_integrity::valid(&target, RUNTIME_MANIFEST) {
         return Ok(target);
+    }
+    // A repaired copy can coexist with a damaged cache still used by detached
+    // hosts. Never overwrite or delete a runtime beneath a running process.
+    if let Ok(entries) = fs::read_dir(&base) {
+        let prefix = format!("{}-repair-", env!("TERMSANITY_RUNTIME_ID"));
+        for entry in entries.flatten().take(1000) {
+            if entry.file_name().to_string_lossy().starts_with(&prefix)
+                && entry.path().join(".ready").is_file()
+                && runtime_integrity::valid(&entry.path(), RUNTIME_MANIFEST)
+            {
+                return Ok(entry.path());
+            }
+        }
     }
     fs::create_dir_all(&base)
         .map_err(|e| format!("Could not prepare TermSanity's runtime folder: {e}"))?;
@@ -50,48 +75,133 @@ fn runtime(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
     archive
         .extract(&temp)
         .map_err(|e| format!("Could not unpack TermSanity's runtime: {e}"))?;
+    if !runtime_integrity::valid(&temp, RUNTIME_MANIFEST) {
+        return Err(
+            "The extracted runtime did not pass its integrity check. Download TermSanity again."
+                .into(),
+        );
+    }
     fs::write(temp.join(".ready"), b"ok")
         .map_err(|e| format!("Could not finish TermSanity's runtime: {e}"))?;
     if target.exists() {
-        if target.join(".ready").is_file() {
+        if target.join(".ready").is_file() && runtime_integrity::valid(&target, RUNTIME_MANIFEST) {
             let _ = fs::remove_dir_all(&temp);
             return Ok(target);
         }
-        fs::remove_dir_all(&target)
-            .map_err(|e| format!("Could not replace TermSanity's runtime: {e}"))?;
+        let repair = base.join(format!(
+            "{}-repair-{}-{}",
+            env!("TERMSANITY_RUNTIME_ID"),
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+        ));
+        fs::rename(&temp, &repair)
+            .map_err(|e| format!("Could not activate the repaired runtime: {e}"))?;
+        return Ok(repair);
     }
     match fs::rename(&temp, &target) {
         Ok(()) => Ok(target),
-        Err(_) if target.join(".ready").is_file() => {
+        Err(_)
+            if target.join(".ready").is_file()
+                && runtime_integrity::valid(&target, RUNTIME_MANIFEST) =>
+        {
             let _ = fs::remove_dir_all(&temp);
             Ok(target)
         }
         Err(error) => Err(format!("Could not activate TermSanity's runtime: {error}")),
     }
 }
-fn healthy(v: &serde_json::Value) -> bool {
-    let Some(port) = v["port"].as_u64() else {
-        return false;
-    };
-    let Some(token) = v["token"].as_str() else {
-        return false;
-    };
-    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-        let req=format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n");
-        if stream.write_all(req.as_bytes()).is_err() {
-            return false;
-        }
-        let mut response = String::new();
-        let _ = stream.read_to_string(&mut response);
-        return response.contains("200 OK") && response.contains("\"ok\":true");
+static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static INSTALL_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn managed_install() -> Result<Option<PathBuf>, String> {
+    #[cfg(debug_assertions)]
+    {
+        return Ok(None);
     }
-    false
+    #[cfg(not(debug_assertions))]
+    {
+        use std::io::Write;
+        use std::sync::atomic::Ordering;
+        let _guard = INSTALL_LOCK
+            .lock()
+            .map_err(|_| "App installation failed; reopen the download.".to_owned())?;
+        if INSTALL_DONE.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let args: Vec<_> = std::env::args_os().collect();
+        let default =
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("TermSanity");
+        let custom = std::env::var_os("TERMSANITY_DATA").is_some() || data_dir() != default;
+        if args.iter().any(|a| a == "--portable")
+            || (custom && !args.iter().any(|a| a == "--managed"))
+        {
+            return Ok(None);
+        }
+        let source = std::env::current_exe().map_err(|e| e.to_string())?;
+        let root = runtime()?;
+        let mut command = Command::new(root.join("node.exe"));
+        command
+            .arg(root.join("service.cjs"))
+            .arg("--install-app")
+            .arg("--data")
+            .arg(data_dir())
+            .current_dir(data_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("Could not prepare this app version: {e}"))?;
+        let body = serde_json::json!({"source":source,"version":env!("CARGO_PKG_VERSION"),"data":data_dir()});
+        child
+            .stdin
+            .take()
+            .ok_or("Could not contact the app installer.")?
+            .write_all(body.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+            "The app installer did not finish correctly. Retry connection.".to_owned()
+        })?;
+        if !output.status.success() || result["ok"] != true {
+            return Err(result["error"]
+                .as_str()
+                .unwrap_or("The app installation could not finish. Retry shortly.")
+                .to_owned());
+        }
+        INSTALL_DONE.store(true, Ordering::SeqCst);
+        if result["handoff"] == true {
+            let target = result["executable"]
+                .as_str()
+                .ok_or("Missing installed app path.")?;
+            if PathBuf::from(target) != data_dir().join("termsanity.exe") {
+                return Err("Unexpected installed app path.".into());
+            }
+            return Ok(Some(PathBuf::from(target)));
+        }
+        Ok(None)
+    }
 }
-fn launch_service(app: &tauri::AppHandle) -> Result<(), String> {
-    let root = runtime(app)?;
+fn launch_managed(target: PathBuf) -> Result<(), String> {
+    let mut command = Command::new(target);
+    command
+        .args(std::env::args_os().skip(1))
+        .current_dir(data_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command
+        .spawn()
+        .map_err(|e| format!("Could not open the installed app: {e}"))?;
+    Ok(())
+}
+fn launch_service(root: &std::path::Path) -> Result<(), String> {
     let dir = data_dir();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let log = fs::OpenOptions::new()
@@ -114,72 +224,130 @@ fn launch_service(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Could not start background runtime: {e}"))?;
     Ok(())
 }
-fn shutdown_old_service(v: &serde_json::Value) -> Result<(), String> {
-    let port = v["port"].as_u64().ok_or("Missing controller port")?;
-    let token = v["token"].as_str().ok_or("Missing controller credential")?;
-    let addr: SocketAddr = format!("127.0.0.1:{port}")
-        .parse()
-        .map_err(|e| format!("Invalid controller address: {e}"))?;
-    let mut stream =
-        TcpStream::connect_timeout(&addr, Duration::from_secs(1)).map_err(|e| e.to_string())?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| e.to_string())?;
-    let body = r#"{"method":"service.shutdown","params":{}}"#;
-    let request = format!("POST /rpc HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let mut response = String::new();
-    stream
-        .read_to_string(&mut response)
-        .map_err(|e| e.to_string())?;
-    if !response.contains("200 OK") {
-        return Err("The previous controller could not shut down for the update".into());
+struct StartupGuard(fs::File);
+impl Drop for StartupGuard {
+    fn drop(&mut self) {
+        // Explicitly unlock before closing: child processes or duplicated handles
+        // must never extend ownership of a completed startup operation.
+        let _ = self.0.unlock();
     }
-    // Only the controller/supervisor exit. Detached ConPTY hosts retain their processes.
-    for _ in 0..30 {
-        std::thread::sleep(Duration::from_millis(100));
-        if !healthy(v) {
-            std::thread::sleep(Duration::from_millis(300));
-            return Ok(());
+}
+fn startup_lock() -> Result<StartupGuard, String> {
+    fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(data_dir().join("bootstrap.guard"))
+        .map_err(|e| e.to_string())?;
+    for _ in 0..600 {
+        match lock.try_lock() {
+            Ok(()) => return Ok(StartupGuard(lock)),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => return Err(format!("Could not coordinate workspace startup: {error}")),
         }
     }
-    Err("The previous controller is still shutting down; retry shortly".into())
+    Err("TermSanity is still starting in another process. Retry connection shortly.".into())
+}
+fn startup_log(message: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data_dir().join("startup.log"))
+    {
+        let _ = writeln!(file, "{message}");
+    }
+}
+fn ensure_service() -> Result<serde_json::Value, String> {
+    let _process_guard = BOOTSTRAP_LOCK
+        .lock()
+        .map_err(|_| "The startup coordinator failed. Reopen the application.".to_owned())?;
+    let _guard = startup_lock()?;
+    refresh_autostart();
+    // Verify even when a controller is healthy: a .ready marker alone does
+    // not prove that the runtime survived a disk error or interrupted write.
+    let root = runtime()?;
+    let same_runtime = |v: &serde_json::Value| {
+        #[cfg(debug_assertions)]
+        {
+            let _ = v;
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            v["runtimeRoot"]
+                .as_str()
+                .and_then(|p| fs::canonicalize(p).ok())
+                == fs::canonicalize(&root).ok()
+        }
+    };
+    let file = data_dir().join("service.json");
+    let read = || {
+        fs::read_to_string(&file)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    };
+    if let Some(v) = read() {
+        if healthy(&v) {
+            if let (Some(version), Ok(current)) = (
+                v["version"].as_str(),
+                semver::Version::parse(env!("CARGO_PKG_VERSION")),
+            ) {
+                if semver::Version::parse(version).is_ok_and(|version| version > current) {
+                    return Err("A newer TermSanity service is already running. Open the current app from the Start menu.".into());
+                }
+            }
+            if v["version"].as_str() == Some(env!("CARGO_PKG_VERSION")) && same_runtime(&v) {
+                return Ok(v);
+            }
+            startup_log(&format!(
+                "Replacing service {} (PID {}).",
+                v["version"].as_str().unwrap_or("unknown"),
+                v["pid"]
+            ));
+            shutdown_old_service(&v)?;
+        }
+    }
+    startup_log("Starting the bundled background service.");
+    launch_service(&root)?;
+    for attempt in 0..100 {
+        std::thread::sleep(Duration::from_millis(150));
+        if let Some(v) = read() {
+            if v["version"].as_str() == Some(env!("CARGO_PKG_VERSION"))
+                && same_runtime(&v)
+                && healthy(&v)
+            {
+                return Ok(v);
+            }
+        }
+        // A controller can close its HTTP listener just before its supervisor
+        // releases ownership. An early new supervisor then exits cleanly because
+        // the old lock still exists. Retry the launch; supervisor/controller
+        // locks prevent duplicate owners. Never delete locks or kill their PIDs.
+        if [10, 30, 60].contains(&attempt) {
+            startup_log("Retrying background launch after startup handoff.");
+            launch_service(&root)?;
+        }
+    }
+    Err(format!(
+        "The service did not start. Check {}",
+        data_dir().join("controller.log").display()
+    ))
 }
 #[tauri::command]
 async fn bootstrap(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let file = data_dir().join("service.json");
-        let read = || {
-            fs::read_to_string(&file)
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        };
-        if let Some(v) = read() {
-            if healthy(&v) {
-                if v["version"].as_str() == Some(env!("CARGO_PKG_VERSION")) {
-                    return Ok(v);
-                }
-                shutdown_old_service(&v)?;
-            }
+        if let Some(target) = managed_install()? {
+            launch_managed(target)?;
+            app.exit(0);
+            return Err("Opening the updated app…".into());
         }
-        launch_service(&app)?;
-        for _ in 0..100 {
-            std::thread::sleep(Duration::from_millis(150));
-            if let Some(v) = read() {
-                if v["version"].as_str() == Some(env!("CARGO_PKG_VERSION")) && healthy(&v) {
-                    return Ok(v);
-                }
-            }
+        let result = ensure_service();
+        if let Err(error) = &result {
+            startup_log(error);
         }
-        Err(format!(
-            "The service did not start. Check {}",
-            data_dir().join("controller.log").display()
-        ))
+        result
     })
     .await
     .map_err(|e| e.to_string())?
@@ -223,6 +391,19 @@ fn open_external(url: String) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 #[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    let p = PathBuf::from(path);
+    if !p.exists() {
+        return Err("This file is no longer available".into());
+    }
+    open::that(if p.is_dir() {
+        p
+    } else {
+        p.parent().ok_or("No parent folder")?.to_path_buf()
+    })
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
 fn window_identity(window: tauri::WebviewWindow) -> Result<serde_json::Value, String> {
     #[cfg(windows)]
     let handle = window.hwnd().map_err(|e| e.to_string())?.0 as usize as u64;
@@ -260,31 +441,32 @@ fn autostart_status() -> bool {
         false
     }
 }
+fn refresh_autostart() {
+    // Isolated test/custom data must never change the signed-in user's login entry.
+    let default =
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("TermSanity");
+    if std::env::var_os("TERMSANITY_DATA").is_some()
+        || fs::canonicalize(data_dir()).ok() != fs::canonicalize(default).ok()
+    {
+        return;
+    }
+    if autostart_status() {
+        if let Err(error) = set_autostart(true) {
+            startup_log(&format!("Could not refresh login startup: {error}"));
+        }
+    }
+}
 #[tauri::command]
-fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+fn set_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         let mut c = Command::new("reg.exe");
         let path = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
         if enabled {
-            let root = runtime(&app)?;
-            let cmd = format!(
-                "\"{}\" \"{}\" --supervisor --data \"{}\"",
-                root.join("node.exe").display(),
-                root.join("service.cjs").display(),
-                data_dir().display()
-            );
-            // wscript provides a windowless login launch; Node itself is a console executable.
-            let vbs = data_dir().join("autostart.vbs");
-            fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
-            fs::write(
-                &vbs,
-                format!(
-                    "CreateObject(\"WScript.Shell\").Run \"{}\", 0, False\r\n",
-                    cmd.replace('"', "\"\"")
-                ),
-            )
-            .map_err(|e| e.to_string())?;
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cmd = startup::autostart_command(&exe, &data_dir());
+            // The installed GUI-subsystem executable is a stable windowless launcher.
+            // It verifies/extracts its own current runtime, rather than pinning cached Node.
             c.args([
                 "add",
                 path,
@@ -293,7 +475,7 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
                 "/t",
                 "REG_SZ",
                 "/d",
-                &format!("wscript.exe \"{}\"", vbs.display()),
+                &cmd,
                 "/f",
             ]);
         } else {
@@ -308,22 +490,61 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, enabled);
+        let _ = enabled;
         Err("Autostart is implemented for Windows".into())
     }
 }
+#[tauri::command]
+fn update_channel(app: tauri::AppHandle) -> serde_json::Value {
+    let config = app.config();
+    let updater = config.plugins.0.get("updater");
+    let configured = updater
+        .and_then(|v| v.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|v| !v.is_empty())
+        && updater
+            .and_then(|v| v.get("endpoints"))
+            .and_then(|v| v.as_array())
+            .is_some_and(|v| !v.is_empty());
+    serde_json::json!({"version":app.package_info().version.to_string(),"configured":configured,"endpoint":updater.and_then(|v|v.get("endpoints")).and_then(|v|v.get(0))})
+}
 fn main() {
+    if std::env::args_os().any(|arg| arg == "--background") {
+        match managed_install() {
+            Ok(Some(target)) => {
+                if let Err(error) = launch_managed(target) {
+                    startup_log(&error);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                startup_log(&error);
+                std::process::exit(1);
+            }
+        }
+        if let Err(error) = ensure_service() {
+            startup_log(&error);
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             new_window,
             window_identity,
             focus_self,
             open_external,
+            reveal_path,
             autostart_status,
-            set_autostart
+            set_autostart,
+            update_channel
         ])
         .setup(|app| {
             use tauri::{

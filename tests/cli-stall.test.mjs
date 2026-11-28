@@ -135,6 +135,36 @@ test(
 );
 
 test(
+  "a turn that keeps its prompt in the box still completes",
+  { timeout: 60000 },
+  async (t) => {
+    const { call, project } = await boot(t);
+    const session = await stalledAgent(call, project, "retained");
+    const task = await deliver(call, project, session, "Reply with READY_OK");
+    const finished = await until(async () => {
+      const snap = await call("snapshot");
+      const current = snap.tasks.find((x) => x.id === task.id);
+      return ["interrupted", "failed", "completed"].includes(current.status)
+        ? { snap, current }
+        : undefined;
+    });
+    // opencode never returns to an empty prompt, so completion comes from the
+    // working indicator clearing and the screen settling.
+    assert.equal(finished.current.status, "completed");
+    const delivery = finished.snap.deliveries.find(
+      (d) => d.taskId === task.id,
+    );
+    assert.equal(delivery.status, "completed");
+    assert.match(delivery.result, /READY_OK/);
+    assert.equal(
+      (await call("snapshot")).sessions.find((s) => s.id === session.id).cli
+        .state,
+      "draft",
+    );
+  },
+);
+
+test(
   "a silent turn becomes a reviewable delivery after the watchdog",
   { timeout: 60000 },
   async (t) => {

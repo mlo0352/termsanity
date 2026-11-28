@@ -12,8 +12,16 @@ import {
 import { runHost } from "./host";
 import { runCoordinator } from "./coordinator";
 import { configureLogging } from "./diagnostics";
+import { runApplicationInstaller } from "./installation";
 const dir = dataDir();
-if (process.argv.includes("--host")) {
+// Scoped to this app's data folder; never change the user's PATH or global CLI.
+process.env.TERMSANITY_TOOLS_ROOT = join(dir, "tools");
+if (process.argv.includes("--install-app")) {
+  runApplicationInstaller().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+} else if (process.argv.includes("--host")) {
   runHost(dir, process.argv[process.argv.indexOf("--host") + 1]).catch((e) => {
     console.error(e);
     process.exit(1);

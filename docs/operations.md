@@ -4,6 +4,14 @@ The UI, supervisor/controller, and terminal hosts have separate lifetimes. Closi
 
 When an updated native app finds an older background controller, it asks that controller to shut down cleanly and launches the matching bundled service. Detached terminal hosts keep their process IDs and are reattached.
 
+## Application and login startup
+
+The Start menu launches the installed executable, which verifies and extracts its bundled runtime and starts or reconnects to the matching local service. A separate Node/npm installation, a checkout and an already-running service are unnecessary. Healthy matching services are reused. Startup calls are serialized within and across app processes; the OS releases the cross-process guard if the app exits. Startup retries the supervisor handoff without deleting its locks or terminating terminal hosts.
+
+When login startup is enabled, its Run entry points to the installed executable with `--background --data "<workspace data>"`. This windowless path uses the same bootstrap as the GUI, so replacing the executable also updates the service used at login. An enabled old `wscript`/cached-Node entry is refreshed automatically when opening the app; a disabled preference stays disabled. Custom/test data never updates the default user's login registration. The old script/cache is retained, because surviving hosts may still use it.
+
+Known early 0.1.0–0.1.6 services lack `update.prepare`. Bootstrap inventories their agents/tasks, requires an online backup, rechecks active work and uses their graceful shutdown RPC before starting the new service. Active or unverifiable work, backup failures and unsupported protocols block replacement with a specific error. Modern services retain their normal update-preparation checks for active tests, browsers and structured work. Terminal hosts stay independent. `startup.log` records bootstrap failures/handoffs alongside `controller.log` and `supervisor.log`.
+
 ## Data
 
 `%LOCALAPPDATA%\TermSanity` contains:
@@ -15,15 +23,17 @@ When an updated native app finds an older background controller, it asks that co
 - `hosts/<terminal-id>.output.json`: atomic, bounded replay data.
 - `hosts/<terminal-id>.deliveries.json`: delivery receipts. Acknowledged history is compacted; unacknowledged results are retained for reconciliation.
 - Per-instance hook/MCP configuration beside managed CLI host records. Treat these records and tokens as private.
+- `test-runs/<run-id>.json`: the last 20 script runs per project, with bounded saved output. Interrupted runs are marked on restart.
+- `browsers/<short-id>/`: owned Chromium profiles, verified process records and artifact metadata. Screenshot JPEGs and downloaded bytes live in `shots/` and `downloads/`.
 - `controller.log`, `supervisor.log`, and per-host diagnostic logs.
 
 Keep the directory within the signed-in user's private profile. The app is single-user local software; it does not secure against malicious software already running as that same user. The database holds tasks, planning excerpts, notes, local paths, native provider session identifiers, and safe event fields. A backup can therefore contain personal or sensitive project context.
 
 ## Back up and restore
 
-Settings → Back up database uses SQLite's online backup API, so the resulting `backup-<date>.sqlite` is consistent while terminals continue running. Copy that file to another disk if protection from disk failure is needed. A database-only backup does not include provider credentials, project working files, or terminal output replay. Back those up independently.
+Settings → Back up database uses SQLite's online backup API, so the resulting `backup-<date>.sqlite` is consistent while terminals continue running. Copy that file to another disk if protection from disk failure is needed. A database-only backup does not include provider credentials, project working files, terminal output replay, test-run JSON, browser profiles or screenshot/download artifacts. Back those up independently. The [update guide](updates.md#manual-maintenance) describes safe local maintenance while retaining live terminal hosts.
 
-For a manual restore, close the UI and stop the controller/supervisor processes belonging to this data directory. Keep a copy of the entire original directory. Replace `workspace.sqlite` with the desired consistent backup, and move any obsolete `workspace.sqlite-wal` / `workspace.sqlite-shm` companions out of that directory while no controller has it open. Reopen TermSanity and review recovered sessions and interrupted tasks. Do not overwrite an open database or its WAL.
+For a manual restore, close the verified UI and use authenticated `service.shutdown` for this data directory. Do not stop terminal hosts or select Node processes with a runtime-path wildcard. Keep a copy of the entire original directory. Replace `workspace.sqlite` with the desired consistent backup, and move any obsolete `workspace.sqlite-wal` / `workspace.sqlite-shm` companions out of that directory while no controller has it open. Reopen TermSanity and review recovered sessions and interrupted tasks. Do not overwrite an open database or its WAL.
 
 ## Terminal input
 
@@ -35,7 +45,17 @@ For App Server instances, takeover or pause requests a turn interruption. CLI ta
 
 The controller commits logical CLI draft changes and native Tab/Enter prompt copies to SQLite before forwarding input to ConPTY. This also works for Codex detected inside an ordinary shell. It saves text rather than raw keystrokes and does not capture provider approval/login answers. Message composers retain a local recovery copy immediately and sync a durable draft to the service. Their stable submission ID prevents a lost acknowledgement from creating a second message.
 
-Input recovery below a CLI shows current drafts and saved copies. **Restore draft** requires an idle recognized CLI with an empty editor and pastes without Enter. After host loss, saved drafts and pending copies become Needs review. Check provider history before resending: the process may have accepted a prompt before its acknowledgement was recorded. Complex history/editor operations can produce a review copy rather than an exact editor snapshot. Text input is limited to 48,000 characters; image attachments and external-editor buffers are not backed up by this path. Input that disappeared before this protection was enabled cannot be reconstructed unless another existing log or provider store retained it.
+**Saved input** below a CLI shows unsent drafts and native queued prompts. **Restore draft** requires an idle recognized CLI with an empty editor and pastes without Enter. After host loss, only drafts and queued prompts not confirmed submitted become **Unsent input needs review**. Enter-submitted messages, including imperfect text captures, remain in a separate collapsed **Sent history** section; they do not need dismissal. Provider completion marks submitted copies finished. An interrupted agent's conversation warning still applies independently: a prompt can have been sent while its turn never finished. Existing wrongly flagged submitted copies move to sent history without losing IDs or text; dismissed copies stay dismissed.
+
+Check provider history before resending a queued copy: the native process may have consumed it before confirmation reached TermSanity. Complex history/editor operations may produce an imperfect text copy, not an exact editor snapshot. Text input is limited to 48,000 characters; image attachments and external-editor buffers are outside this path. Input that disappeared before this protection was enabled cannot be reconstructed unless another existing log or provider store retained it.
+
+## Terminal resize painting
+
+Inline Codex deliberately clears and re-emits its retained transcript after a width resize (and some height changes). TermSanity uses inline mode to retain ordinary terminal scrollback. Debouncing resize requests alone cannot hide that rebuild. Source reference: [Codex 0.172 resize reflow](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/app/resize_reflow.rs).
+
+TermSanity 0.2.10 holds a transient copy of the last visible viewport while the live xterm instance parses the redraw. It reveals the completed render after synchronized output ends and the stream settles; delayed or fragmented screen clears after a resize are also covered. A resize-start event covers a view whose local dimensions did not change when a different window controlled the PTY. No raw output is discarded, no history subscription is restarted, and terminal queries still receive timely responses. This removes the visible line-by-line repaint; it does not eliminate Codex's internal transcript reflow or its CPU cost.
+
+The transient frame is never written to disk or exported. Keyboard, pointer, touch or wheel interaction reveals live output immediately. A five-second safety limit prevents indefinitely concealing a broken/continuously streaming program, and process replay resets synchronization state. Existing process/chat identity, saved input and input ownership remain unchanged.
 
 ## Native provider behavior
 

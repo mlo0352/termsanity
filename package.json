@@ -1,6 +1,6 @@
 {
   "name": "termsanity",
-  "version": "0.1.6",
+  "version": "0.2.14",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,15 +11,24 @@
     "desktop": "tauri dev",
     "dist": "node scripts/desktop-build.mjs",
     "service": "node runtime/service.cjs",
-    "test": "node --test tests/*.test.mjs",
-    "test:ui": "playwright test",
+    "test": "node scripts/run-tests.mjs",
+    "test:ui": "node scripts/run-ui-tests.mjs",
     "check": "tsc --noEmit && node scripts/check-version.mjs",
     "format": "prettier --write src service scripts tests *.json *.ts",
-    "test:native": "node tests/native-smoke.mjs"
+    "test:native": "node tests/native-smoke.mjs",
+    "release:version": "node scripts/release-version.mjs",
+    "release:build": "node scripts/release-build.mjs",
+    "release:finalize": "node scripts/release-finalize.mjs",
+    "release:verify": "node scripts/release-verify.mjs",
+    "release:upload": "node scripts/release-upload.mjs",
+    "release:publish": "node scripts/release-publish.mjs",
+    "release:configure": "node scripts/release-configure.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",
     "@tauri-apps/plugin-dialog": "^2.6.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-web-links": "^0.12.0",

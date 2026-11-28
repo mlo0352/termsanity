@@ -1,14 +1,24 @@
+import { requireGuiIsolation } from "./gui-isolation.mjs";
+requireGuiIsolation();
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { resolve, join, dirname } from "node:path";
+import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:net";
 import { stripVTControlCharacters } from "node:util";
 const binary = resolve(
   process.argv[2] || "src-tauri/target/release/termsanity.exe",
 );
 const dir = resolve(".test-data", "native-" + randomUUID());
+const debugPort = await new Promise((r) => {
+  const server = createServer();
+  server.listen(0, "127.0.0.1", () => {
+    const port = server.address().port;
+    server.close(() => r(port));
+  });
+});
 await mkdir(dir, { recursive: true });
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 30000) {
@@ -33,16 +43,17 @@ async function launch() {
       ...process.env,
       TERMSANITY_DATA: dir,
       TERMSANITY_ROOT: process.cwd(),
-      WEBVIEW2_USER_DATA_FOLDER:join(dir,'webview'),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9224",
+      WEBVIEW2_USER_DATA_FOLDER: join(dir, "webview"),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+        "--remote-debugging-port=" + debugPort,
     },
     stdio: "ignore",
   });
   await until(async () => {
-    const r = await fetch("http://127.0.0.1:9224/json/version");
+    const r = await fetch("http://127.0.0.1:" + debugPort + "/json/version");
     return r.ok;
   });
-  browser = await chromium.connectOverCDP("http://127.0.0.1:9224");
+  browser = await chromium.connectOverCDP("http://127.0.0.1:" + debugPort);
   return until(() =>
     browser
       .contexts()[0]
@@ -82,19 +93,29 @@ try {
     ),
   );
   assert.equal((await rpc("snapshot")).agents.length, 0);
+  assert.equal((await rpc("snapshot")).sessions.length, 0);
+  await page
+    .getByTestId("pane-group")
+    .getByRole("button", { name: "Terminal", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("Tab name", { exact: true })
+    .fill("Terminal");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add tab", exact: true })
+    .click();
   const terminals = page.getByTestId("pane-group").filter({
     has: page.locator(".pane-name").getByText("Terminal", { exact: true }),
   });
-  await terminals
-    .getByRole("button", { name: "Start terminal", exact: true })
-    .click();
   const session = await until(async () =>
     (await rpc("snapshot")).sessions.find(
       (s) => !s.agentId && s.state === "running",
     ),
   );
   let servicePid = creds.pid;
-  assert.ok(
+  await until(async () =>
     (await page.locator(".statusbar").innerText()).includes(
       "1 running terminal",
     ),
@@ -214,7 +235,7 @@ try {
   assert.notEqual(creds.pid, servicePid);
   assert.equal(
     JSON.parse(await readFile(join(dir, "service.json"), "utf8")).version,
-    JSON.parse(await readFile(resolve('package.json'),'utf8')).version,
+    JSON.parse(await readFile(resolve("package.json"), "utf8")).version,
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
@@ -246,7 +267,7 @@ try {
   await dialog.getByLabel("Provider", { exact: true }).selectOption("generic");
   await dialog
     .getByLabel("Executable path", { exact: true })
-    .fill(join(dirname(binary), "runtime", "node.exe"));
+    .fill(process.execPath);
   await dialog
     .getByLabel("Arguments (JSON array)", { exact: true })
     .fill(

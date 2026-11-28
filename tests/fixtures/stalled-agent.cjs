@@ -20,6 +20,14 @@ function submit() {
     return;
   }
   process.stdout.write("\x1b[2J\x1b[HWorking… esc to interrupt");
+  if (mode === "retained")
+    // The turn ends, but the CLI keeps the submitted prompt in its box, which
+    // is what opencode does after a successful turn.
+    setTimeout(() => {
+      process.stdout.write(
+        "\x1b[2J\x1b[HREADY_OK\r\n› " + input.replace(/\r?\n/g, " "),
+      );
+    }, 300);
 }
 process.stdin.setRawMode(true);
 process.stdin.resume();

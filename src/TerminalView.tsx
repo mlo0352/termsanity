@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
-import { WebLinksAddon } from "@xterm/addon-web-links";
+import {
+  terminalLinks,
+  type TerminalLinkMenu as LinkMenu,
+} from "./terminal-links";
+import TerminalLinkMenu from "./TerminalLinkMenu";
+import { newlineInput } from "./terminal-input";
+import { terminalClipboardHandler } from "./terminal-clipboard";
+import { terminalSizing } from "./terminal-size";
+import { terminalResizePaint } from "./terminal-resize-paint";
 import {
   Play,
   Search,
@@ -13,6 +21,9 @@ import {
   Square,
   Hand,
   RotateCcw,
+  AlertTriangle,
+  FolderOpen,
+  History,
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { onMessage, openExternal, rpc, send, subscribe } from "./api";
@@ -26,6 +37,7 @@ import type {
 } from "./types";
 import AgentInbox from "./AgentInbox";
 import InputRecovery from "./InputRecovery";
+import ConversationHistory from "./ConversationHistory";
 import { PROVIDER_LABELS } from "./cli-defaults";
 import PromptQueue from "./PromptQueue";
 import type { sessionActivity } from "./activity";
@@ -96,16 +108,76 @@ export default function TerminalView({
 }) {
   const container = useRef<HTMLDivElement>(null),
     termRef = useRef<Terminal>(null),
-    fitRef = useRef<FitAddon>(null),
     searchRef = useRef<SearchAddon>(null);
+  const sizingRef = useRef<ReturnType<typeof terminalSizing> | null>(null);
   // A zoom the user just made owns the terminal until its setting has
   // round-tripped; a slower refresh must not push an older size back over it.
   const fontPending = useRef<{ size: number; at: number } | null>(null);
   const [search, setSearch] = useState(false),
     [query, setQuery] = useState(""),
     [denied, setDenied] = useState("");
+  const [resumeId, setResumeId] = useState("");
+  const [confirmNew, setConfirmNew] = useState(false);
+  const [launching, setLaunching] = useState(false),
+    [launchError, setLaunchError] = useState(""),
+    [checkingId, setCheckingId] = useState(false),
+    [identityNote, setIdentityNote] = useState("");
+  const [linkMenu, setLinkMenu] = useState<LinkMenu | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const savedId = agent?.nativeSessionId || s.conversation?.nativeId;
+  const previousConversation = !!(
+    savedId ||
+    s.everLaunched ||
+    s.launch ||
+    s.state === "interrupted"
+  );
   const live = useRef(s);
   live.current = s;
+  const needsId =
+    !!agent && previousConversation && agent.provider !== "generic" && !savedId;
+  const launchBlocked =
+    launching || checkingId || (needsId && !resumeId.trim());
+  useEffect(() => {
+    setResumeId("");
+    setConfirmNew(false);
+    setLaunchError("");
+    setIdentityNote("");
+  }, [s.id]);
+  useEffect(() => {
+    if (s.state === "running") setLaunchError("");
+  }, [s.state]);
+  useEffect(() => {
+    if (
+      !needsId ||
+      agent?.provider !== "codex" ||
+      ["running", "starting"].includes(s.state)
+    ) {
+      setCheckingId(false);
+      return;
+    }
+    let disposed = false;
+    setCheckingId(true);
+    setIdentityNote("");
+    void rpc("session.recoverIdentity", { id: s.id })
+      .then(async (result) => {
+        if (disposed) return;
+        if (result.nativeId) await refresh();
+        else
+          setIdentityNote(
+            result.detail ||
+              "Paste the exact conversation ID from Codex history.",
+          );
+      })
+      .catch((e) => {
+        if (!disposed) setLaunchError(e.message);
+      })
+      .finally(() => {
+        if (!disposed) setCheckingId(false);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [s.id, s.state, needsId, agent?.provider]);
   useEffect(() => {
     if (!container.current) return;
     const term = new Terminal({
@@ -119,59 +191,106 @@ export default function TerminalView({
     });
     const fit = new FitAddon(),
       finder = new SearchAddon();
-    fitRef.current = fit;
     term.loadAddon(fit);
     term.loadAddon(finder);
-    term.loadAddon(
-      new WebLinksAddon(
-        (_, uri) => void openExternal(uri).catch((e) => notify(e.message)),
-      ),
+    const disposeLinks = terminalLinks(
+      term,
+      container.current,
+      (uri) => void openExternal(uri).catch((e) => notify(e.message)),
+      setLinkMenu,
     );
     term.open(container.current);
     termRef.current = term;
     searchRef.current = finder;
+    const paint = terminalResizePaint(term, container.current);
     let seq = -1;
-    let raf = 0;
-    const resize = () => {
-      try {
-        fit.fit();
-        send({ type: "resize", id: s.id, cols: term.cols, rows: term.rows });
-      } catch {}
-    };
-    const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(resize);
-    });
+    const sizing = terminalSizing(
+      term,
+      fit,
+      (cols, rows) => send({ type: "resize", id: s.id, cols, rows }),
+      () =>
+        !!container.current?.clientWidth && !!container.current?.clientHeight,
+      () => paint.resize(),
+    );
+    sizingRef.current = sizing;
+    const ro = new ResizeObserver(() => sizing.schedule());
     ro.observe(container.current);
     const off = onMessage((m) => {
       if (m.id !== s.id) return;
       if (m.type === "replay") {
+        paint.reset();
+        term.options.windowsPty = m.windowsPty || {};
+        sizing.releaseAnchor();
         term.reset();
-        term.write(m.data || "");
         seq = m.seq || 0;
-        resize();
-        if (term.element?.contains(document.activeElement))
-          send({ type: "claim", id: s.id });
+        term.write(m.data || "", () => {
+          sizing.fitNow(true);
+          if (term.element?.contains(document.activeElement))
+            send({ type: "claim", id: s.id });
+        });
       }
       if (m.type === "output" && m.seq > seq) {
-        term.write(m.data);
+        paint.output(m.data);
         seq = m.seq;
       }
+      if (m.type === "resize.start") paint.resize();
       if (m.type === "input.denied") setDenied(m.message);
       if (m.type === "claimed") {
         setDenied("");
-        resize();
+        sizing.fitNow();
       }
     });
     const unsub = subscribe(s.id);
     const data = term.onData((data) => send({ type: "input", id: s.id, data }));
     const focus = () => {
       send({ type: "claim", id: s.id });
-      resize();
+      sizing.fitNow();
     };
     container.current.addEventListener("focusin", focus);
     container.current.addEventListener("pointerdown", focus);
+    const releaseAnchor = () => sizing.releaseAnchor();
+    for (const event of ["wheel", "pointerdown", "keydown", "touchstart"])
+      container.current.addEventListener(event, releaseAnchor, {
+        passive: true,
+      });
+    const clipboardKey = terminalClipboardHandler(
+      () => {
+        const selected = term.getSelection();
+        if (selected) return selected;
+        const dom = window.getSelection();
+        return dom &&
+          !dom.isCollapsed &&
+          container.current?.contains(dom.anchorNode) &&
+          container.current?.contains(dom.focusNode)
+          ? dom.toString()
+          : "";
+      },
+      (text) => navigator.clipboard.writeText(text),
+      notify,
+    );
     term.attachCustomKeyEventHandler((e) => {
+      if (!clipboardKey(e)) return false;
+      if (
+        e.key === "Enter" &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !e.isComposing
+      ) {
+        if (e.type === "keydown") {
+          e.preventDefault();
+          term.input(
+            newlineInput(
+              live.current,
+              term.modes.bracketedPasteMode,
+              /^Win/i.test(navigator.platform),
+            ),
+            true,
+          );
+        }
+        return false;
+      }
       if (
         e.type === "keydown" &&
         e.ctrlKey &&
@@ -179,17 +298,6 @@ export default function TerminalView({
         e.code === "KeyF"
       ) {
         setSearch(true);
-        return false;
-      }
-      if (
-        e.type === "keydown" &&
-        e.ctrlKey &&
-        e.shiftKey &&
-        e.code === "KeyC"
-      ) {
-        void navigator.clipboard
-          .writeText(term.getSelection())
-          .catch((e) => notify(e.message));
         return false;
       }
       if (
@@ -223,13 +331,7 @@ export default function TerminalView({
           const next = Math.min(22, Math.max(8, current + step));
           if (next !== current) {
             term.options.fontSize = next;
-            fitRef.current?.fit();
-            send({
-              type: "resize",
-              id: s.id,
-              cols: term.cols,
-              rows: term.rows,
-            });
+            sizing.fitNow();
             fontPending.current = { size: next, at: Date.now() };
             onZoom(next);
           }
@@ -242,9 +344,15 @@ export default function TerminalView({
       off();
       unsub();
       ro.disconnect();
-      cancelAnimationFrame(raf);
+      sizing.dispose();
+      paint.dispose();
+      sizingRef.current = null;
+      container.current?.removeEventListener("focusin", focus);
+      container.current?.removeEventListener("pointerdown", focus);
+      for (const event of ["wheel", "pointerdown", "keydown", "touchstart"])
+        container.current?.removeEventListener(event, releaseAnchor);
       data.dispose();
-      fitRef.current = null;
+      disposeLinks();
       term.dispose();
     };
   }, [s.id]);
@@ -268,22 +376,25 @@ export default function TerminalView({
     term.options.fontSize = fontSize;
     const raf = requestAnimationFrame(() => {
       try {
-        fitRef.current?.fit();
+        sizingRef.current?.fitNow();
       } catch {}
-      send({ type: "resize", id: s.id, cols: term.cols, rows: term.rows });
     });
     return () => cancelAnimationFrame(raf);
   }, [fontSize, s.id]);
   useEffect(() => {
+    if (!active) setLinkMenu(null);
     if (active) {
       const t = setTimeout(() => {
-        // A delayed tab focus must never steal text meant for a dialog or composer.
+        // Preserve sidebar toggle focus while still focusing a tab selected
+        // from the project/session lists.
         if (document.querySelector('[role="dialog"][aria-modal="true"]'))
           return;
         const focused = document.activeElement;
         if (
           focused instanceof HTMLElement &&
-          focused.matches('input,textarea,[contenteditable="true"]') &&
+          focused.matches(
+            'input,textarea,[aria-controls="project-sidebar"],[contenteditable="true"]',
+          ) &&
           !container.current?.contains(focused)
         )
           return;
@@ -293,11 +404,34 @@ export default function TerminalView({
     }
     send({ type: "release", id: s.id });
   }, [active, s.id]);
-  const run = async () => {
+  const run = async (intent?: "resume" | "new" | "shell") => {
+    if (launching) return;
+    setLaunching(true);
+    setLaunchError("");
     try {
-      await rpc(agent ? "session.launchAgent" : "session.start", { id: s.id });
+      await rpc(
+        agent && intent !== "shell" ? "session.launchAgent" : "session.start",
+        {
+          id: s.id,
+          ...(agent && intent !== "shell"
+            ? {
+                intent:
+                  intent ||
+                  (previousConversation && agent.provider !== "generic"
+                    ? "resume"
+                    : undefined),
+                nativeId: resumeId.trim() || undefined,
+              }
+            : {}),
+        },
+      );
+      setConfirmNew(false);
+      await refresh();
     } catch (e: any) {
+      setLaunchError(e.message);
       notify(e.message);
+    } finally {
+      setLaunching(false);
     }
   };
   async function setAutomatic(enabled: boolean) {
@@ -313,6 +447,30 @@ export default function TerminalView({
   }
   return (
     <div className="terminal-view">
+      {linkMenu && (
+        <TerminalLinkMenu
+          link={linkMenu}
+          close={(focus) => {
+            setLinkMenu(null);
+            if (focus) termRef.current?.focus();
+          }}
+          open={() => {
+            const uri = linkMenu.uri;
+            setLinkMenu(null);
+            termRef.current?.focus();
+            void openExternal(uri).catch((e) => notify(e.message));
+          }}
+          copy={() => {
+            const uri = linkMenu.uri;
+            setLinkMenu(null);
+            termRef.current?.focus();
+            void navigator.clipboard
+              .writeText(uri)
+              .then(() => notify("Link address copied"))
+              .catch((e) => notify(e.message));
+          }}
+        />
+      )}
       <div className="terminal-toolbar">
         <span
           className={
@@ -331,6 +489,18 @@ export default function TerminalView({
           {s.lastCwd || s.cwd}
           {!s.lastCwd ? " · initial folder" : ""}
         </span>
+        {agent && (
+          <button
+            title="Conversation history — chats opened in this terminal and saved Codex chats"
+            aria-label="Conversation history"
+            onClick={() => setHistoryOpen(true)}
+          >
+            <History size={13} />
+            <span>
+              Chats{s.conversationCount ? ` ${s.conversationCount}` : ""}
+            </span>
+          </button>
+        )}
         <button
           title="Find in terminal (Ctrl+Shift+F while focused)"
           aria-label="Find in terminal"
@@ -339,13 +509,17 @@ export default function TerminalView({
           <Search size={13} />
         </button>
         <button
-          title="Copy selected terminal text"
+          title="Copy selected terminal text (Ctrl+C or Ctrl+Shift+C). Ctrl+C without a selection interrupts."
           aria-label="Copy selected terminal text"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(termRef.current?.getSelection() || "")
-              .catch((e) => notify(e.message))
-          }
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            const text = termRef.current?.getSelection();
+            if (text)
+              void navigator.clipboard
+                .writeText(text)
+                .catch((e) => notify(e.message));
+            else notify("Select terminal text to copy.");
+          }}
         >
           <Copy size={13} />
         </button>
@@ -365,13 +539,95 @@ export default function TerminalView({
           <button
             title="Start session"
             aria-label="Start session"
-            onClick={run}
+            disabled={launchBlocked}
+            onClick={() => void run()}
           >
             <Play size={13} />
           </button>
         )}
       </div>
-      {s.restarted && (
+      {s.identityWarning && (
+        <div className="recovery-banner" role="alert">
+          <AlertTriangle size={13} />
+          <span>{s.identityWarning}</span>
+          <button onClick={() => setHistoryOpen(true)}>Chats</button>
+        </div>
+      )}
+      {s.conversationNotice && (
+        <div className="move-notice" role="status">
+          <History size={12} />
+          <span title={s.conversationNotice}>{s.conversationNotice}</span>
+          <button onClick={() => setHistoryOpen(true)}>Chats</button>
+          <button
+            aria-label="Dismiss conversation notice"
+            onClick={() =>
+              void rpc("session.update", {
+                id: s.id,
+                conversationNotice: "",
+              }).catch((e) => notify(e.message))
+            }
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      {s.recoveryNotice && !s.recoveryNotice.acknowledgedAt && (
+        <div className="recovery-banner conversation-warning" role="alert">
+          <AlertTriangle size={15} />
+          <span>
+            <strong>Conversation needs review</strong> {s.recoveryNotice.detail}
+          </span>
+          <button
+            onClick={() =>
+              void rpc("session.acknowledgeRecovery", {
+                id: s.id,
+                noticeId: s.recoveryNotice!.id,
+              }).catch((e) => notify(e.message))
+            }
+          >
+            I’ve reviewed it
+          </button>
+        </div>
+      )}
+      {agent && savedId && (
+        <div className="conversation-identity" title={savedId}>
+          <span>
+            {s.resumeRequest?.state === "mismatch"
+              ? "Conversation mismatch"
+              : s.resumeRequest?.state === "requested"
+                ? "Opening saved conversation"
+                : "Conversation"}
+          </span>
+          <code>{savedId}</code>
+          <button
+            title="Copy conversation ID"
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(savedId)
+                .catch((e) => notify(e.message))
+            }
+          >
+            <Copy size={12} />
+          </button>
+        </div>
+      )}
+      {s.moveNotice && (
+        <div className="move-notice" role="status">
+          <FolderOpen size={12} />
+          <span title={s.moveNotice}>{s.moveNotice}</span>
+          <button
+            aria-label="Dismiss move notice"
+            onClick={() =>
+              void rpc("session.update", { id: s.id, moveNotice: "" }).catch(
+                (e) => notify(e.message),
+              )
+            }
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      {s.restarted && !agent && (
         <div className="recovery-banner">
           <RotateCcw size={13} />
           <span>
@@ -407,6 +663,20 @@ export default function TerminalView({
                     ? "Idle"
                     : ""}
           </span>
+          {s.tools && (
+            <span
+              className={"tools-state " + s.tools.state}
+              title={s.tools.detail}
+            >
+              {s.tools.state === "connected"
+                ? "Tools: connected"
+                : s.tools.state === "configured"
+                  ? "Tools: waiting for client"
+                  : s.tools.state === "unsupported"
+                    ? "Tools: unavailable"
+                    : "Tools: setup error"}
+            </span>
+          )}
           <button
             role="switch"
             aria-label="Automatic CLI delivery"
@@ -429,6 +699,11 @@ export default function TerminalView({
               Take input
             </button>
           )}
+        </div>
+      )}
+      {s.tools && ["unsupported", "error"].includes(s.tools.state) && (
+        <div className="agent-tools-detail" role="status">
+          {s.tools.detail}
         </div>
       )}
       {search && (
@@ -468,7 +743,133 @@ export default function TerminalView({
           </button>
         </div>
       )}
-      <div className="terminal-surface" ref={container} />
+      <div className="terminal-stage">
+        <div className="terminal-surface" ref={container} />
+        {s.state !== "running" && (
+          <div className="terminal-start">
+            <div className="start-card">
+              <div className="start-symbol">
+                <Play size={20} />
+              </div>
+              <strong>
+                {launching || s.state === "starting"
+                  ? "Opening session…"
+                  : s.state === "error"
+                    ? "Could not start session"
+                    : s.state === "interrupted"
+                      ? "Session needs recovery"
+                      : agent
+                        ? `${s.title} is stopped`
+                        : "Terminal is stopped"}
+              </strong>
+              <p>
+                {checkingId
+                  ? "Checking exit output for the exact conversation ID…"
+                  : s.error ||
+                    (agent
+                      ? previousConversation
+                        ? "Resume the saved conversation using this instance’s delivery mode."
+                        : "Launch the agent CLI. Sign-in is handled by the provider."
+                      : "Start a fresh shell in your saved working folder.")}
+              </p>
+              {agent &&
+                previousConversation &&
+                !savedId &&
+                agent.provider !== "generic" && (
+                  <label className="field">
+                    Saved conversation ID
+                    <input
+                      aria-label="Saved conversation ID"
+                      value={resumeId}
+                      onChange={(e) => {
+                        setResumeId(e.target.value);
+                        setLaunchError("");
+                      }}
+                      placeholder="Paste the exact conversation ID"
+                    />
+                  </label>
+                )}
+              {needsId && identityNote && (
+                <p className="identity-note">{identityNote}</p>
+              )}
+              {needsId && (
+                <button
+                  className="browse-conversations"
+                  onClick={() => setHistoryOpen(true)}
+                >
+                  <History size={14} />
+                  Browse saved conversations
+                </button>
+              )}
+              {launchError && (
+                <div role="alert" className="session-launch-error">
+                  {launchError}
+                </div>
+              )}
+              {agent && (
+                <button
+                  className="primary"
+                  disabled={launchBlocked || s.state === "starting"}
+                  onClick={() => void run()}
+                >
+                  <Play size={13} />
+                  {launching || s.state === "starting"
+                    ? "Opening"
+                    : previousConversation && agent.provider !== "generic"
+                      ? "Resume"
+                      : "Launch"}{" "}
+                  {PROVIDER_LABELS[agent.provider] || "agent CLI"}
+                  {previousConversation && agent.provider !== "generic"
+                    ? " conversation"
+                    : ""}
+                </button>
+              )}
+              {agent &&
+                previousConversation &&
+                agent.provider !== "generic" && (
+                  <button
+                    className="quiet"
+                    disabled={launching || checkingId || s.state === "starting"}
+                    onClick={() => {
+                      if (!confirmNew) {
+                        setConfirmNew(true);
+                        return;
+                      }
+                      void run("new");
+                    }}
+                  >
+                    {confirmNew
+                      ? "Confirm new conversation"
+                      : "New conversation"}
+                  </button>
+                )}
+              {agent?.provider !== "generic" && (
+                <button
+                  className={agent ? "quiet" : "primary"}
+                  disabled={launching || s.state === "starting"}
+                  onClick={() => void run("shell")}
+                >
+                  <Play size={13} />{" "}
+                  {s.state === "interrupted"
+                    ? "Restart shell"
+                    : agent
+                      ? "Open a shell"
+                      : "Start terminal"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      {historyOpen && agent && (
+        <ConversationHistory
+          session={s}
+          provider={agent.provider}
+          close={() => setHistoryOpen(false)}
+          refresh={refresh}
+          notify={notify}
+        />
+      )}
       <PromptQueue
         session={s}
         outbox={outbox}
@@ -489,64 +890,6 @@ export default function TerminalView({
           notify={notify}
           draft={draft}
         />
-      )}
-      {s.state !== "running" && s.state !== "starting" && (
-        <div className="terminal-start">
-          <div className="start-card">
-            <div className="start-symbol">
-              <Play size={20} />
-            </div>
-            <strong>
-              {s.state === "error"
-                ? "Could not start session"
-                : s.state === "interrupted"
-                  ? "Session needs recovery"
-                  : agent
-                    ? `${s.title} is ready`
-                    : "Terminal is stopped"}
-            </strong>
-            <p>
-              {s.error ||
-                (agent
-                  ? "Launch your signed-in agent CLI. Auto-deliver submits queued tasks and messages when the prompt is ready."
-                  : "Start a fresh shell in your saved working folder.")}
-            </p>
-            {agent && (
-              <button
-                className="primary"
-                onClick={() =>
-                  void rpc("session.launchAgent", { id: s.id }).catch((e) =>
-                    notify(e.message),
-                  )
-                }
-              >
-                <Play size={13} />
-                Launch{" "}
-                {PROVIDER_LABELS[agent.provider] || "agent CLI"}
-              </button>
-            )}
-            {agent?.provider !== "generic" && (
-              <button
-                className={agent ? "quiet" : "primary"}
-                onClick={
-                  agent
-                    ? () =>
-                        void rpc("session.start", { id: s.id }).catch((e) =>
-                          notify(e.message),
-                        )
-                    : run
-                }
-              >
-                <Play size={13} />{" "}
-                {s.state === "interrupted"
-                  ? "Restart shell"
-                  : agent
-                    ? "Open a shell"
-                    : "Start terminal"}
-              </button>
-            )}
-          </div>
-        </div>
       )}
       {denied && (
         <div className="input-notice">

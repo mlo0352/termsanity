@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Send,
@@ -31,6 +31,8 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot, Project, Event, ChatNote } from "./types";
 import ChangeSummary from "./ChangeSummary";
+import { relatedProjects } from "./project-tree";
+import { registerPendingEdit } from "./pending-edits";
 type Common = {
   data: Snapshot;
   project: Project;
@@ -725,28 +727,59 @@ export function TasksPane({ data, project, notify, handoff }: Common) {
     </div>
   );
 }
-export function NotesPane({ project, notify }: Common) {
-  const [text, setText] = useState(project.notes),
+export function NotesPane({
+  id,
+  data,
+  project,
+  notify,
+}: Common & { id?: string }) {
+  const initial = id
+    ? data.notes?.find((n) => n.id === id)?.text || ""
+    : project.notes;
+  const [text, setText] = useState(initial),
     [saved, setSaved] = useState(true);
+  const latest = useRef(text),
+    lastSaved = useRef(initial);
+  latest.current = text;
   useEffect(() => {
-    setText(project.notes);
-  }, [project.id]);
+    lastSaved.current = initial;
+    const save = async () => {
+      const value = latest.current;
+      if (value === lastSaved.current) return;
+      await (id
+        ? rpc("note.save", { id, projectId: project.id, text: value })
+        : rpc("project.update", { id: project.id, notes: value }));
+      lastSaved.current = value;
+    };
+    const unregister = registerPendingEdit(save);
+    return () => {
+      unregister();
+      void save().catch((e) => notify(e.message));
+    };
+  }, [project.id, id]);
   useEffect(() => {
-    if (text === project.notes) return;
+    setText(initial);
+  }, [project.id, id]);
+  useEffect(() => {
+    if (text === initial) return;
     setSaved(false);
     const t = setTimeout(
       () =>
-        void rpc("project.update", { id: project.id, notes: text })
+        void (
+          id
+            ? rpc("note.save", { id, projectId: project.id, text })
+            : rpc("project.update", { id: project.id, notes: text })
+        )
           .then(() => setSaved(true))
           .catch((e) => notify(e.message)),
       500,
     );
     return () => clearTimeout(t);
-  }, [text, project.id]);
+  }, [text, project.id, id]);
   return (
     <div className="notes-pane">
       <div className="subtle-bar">
-        <span>Project scratchpad</span>
+        <span>Notes</span>
         <span>{saved ? "Saved locally" : "Saving…"}</span>
       </div>
       <textarea
@@ -761,10 +794,14 @@ export function NotesPane({ project, notify }: Common) {
 export function GraphPane({ data, project, notify }: Common) {
   const endpoints = [
     ...data.agents
-      .filter((a) => a.projectId === project.id)
+      .filter((a) => relatedProjects(data.projects, project.id, a.projectId))
       .map((a) => ({
         id: a.id,
-        name: a.name,
+        name:
+          a.name +
+          (a.projectId === project.id
+            ? ""
+            : " · " + data.projects.find((p) => p.id === a.projectId)?.name),
         type:
           a.provider +
           " · " +
@@ -780,10 +817,17 @@ export function GraphPane({ data, project, notify }: Common) {
         ).kind,
       })),
     ...data.sessions
-      .filter((s) => s.projectId === project.id && !s.agentId)
+      .filter(
+        (s) =>
+          relatedProjects(data.projects, project.id, s.projectId) && !s.agentId,
+      )
       .map((s) => ({
         id: s.id,
-        name: s.title,
+        name:
+          s.title +
+          (s.projectId === project.id
+            ? ""
+            : " · " + data.projects.find((p) => p.id === s.projectId)?.name),
         type:
           (s.activity?.provider || "terminal") +
           " · " +
@@ -791,7 +835,11 @@ export function GraphPane({ data, project, notify }: Common) {
         state: sessionActivity(s, undefined, data).kind,
       })),
   ];
-  const edges = data.edges.filter((e) => (e as any).projectId === project.id);
+  const edges = data.edges.filter(
+    (e) =>
+      endpoints.some((n) => n.id === e.source) &&
+      endpoints.some((n) => n.id === e.target),
+  );
   const [positions, setPositions] = useState<
     Record<string, { x: number; y: number }>
   >(project.graphPositions || {});

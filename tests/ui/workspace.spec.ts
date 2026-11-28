@@ -237,9 +237,12 @@ test("drag tabs, resize splits, follow a file, and edit the graph", async ({
   const builder = page
     .locator(".react-flow__node")
     .filter({ hasText: "Builder" });
-  await architect
-    .locator(".react-flow__handle.source")
-    .dragTo(builder.locator(".react-flow__handle.target"));
+  const sourceHandle = architect.locator(".react-flow__handle.source");
+  const targetHandle = builder.locator(".react-flow__handle.target");
+  // React Flow supports click-to-connect. Reacquire each handle through its
+  // locator instead of releasing a drag at a potentially stale coordinate.
+  await sourceHandle.click();
+  await targetHandle.click();
   await expect(
     page.getByRole("button", { name: "Grant connection" }),
   ).toBeVisible();
@@ -287,7 +290,7 @@ test("minimal new projects, irregular layouts, custom grids and named restore", 
     .getByRole("textbox", { name: "Project name", exact: true })
     .fill("Layout laboratory");
   await page
-    .getByRole("button", { name: "Create workspace", exact: true })
+    .getByRole("button", { name: "Create project", exact: true })
     .click();
   // A new project is empty, so creating it asks for the first tool.
   await page
@@ -574,14 +577,80 @@ test("embedded CLI activity, native Tab protection, and scheduled agent labels",
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.screenshot({ path: "test-results/input-recovery.png" });
 });
-test('ChatPort focus selects the exact project, pane and nested tab without launching another agent',async({page})=>{
- await page.goto('/');await expect(page.getByTestId('service-connection')).toHaveAttribute('data-connected','true');
- const nativeId=randomUUID(),project=await call('project.create',{name:'ChatPort focus fixture',root:process.cwd()});const session=await call('session.create',{projectId:project.id,title:'Exact chat target',provider:'codex',adapter:'cli',executable:'powershell.exe',args:[],cliArgs:['resume',nativeId],cwd:project.root});
- const group=project.layout;const tabId=randomUUID();group.tabs.push({id:tabId,kind:'agent',title:session.title,subjectId:session.id});group.active=group.tabs[0].id;
- await call('layout.save',{projectId:project.id,revision:project.revision,layout:group});await call('ui.register',{id:'main',pid:process.pid,handle:0});
- const before=(await call('snapshot')).sessions.length;expect((await call('ui.focus',{nativeId:randomUUID(),provider:'codex'})).found).toBe(false);
- const focused=await call('ui.focus',{nativeId,provider:'codex',includeStopped:true});expect(focused.found).toBe(true);expect(focused.tabId).toBe(tabId);expect(focused.groupId).toBe(group.id);await expect(page.getByRole('tab',{name:/Exact chat target/})).toHaveAttribute('aria-selected','true');expect((await call('snapshot')).sessions.length).toBe(before);expect((await call('snapshot')).sessions.find((s:any)=>s.id===session.id).state).toBe('stopped');
- await call('ui.register',{id:'pane-'+group.id,paneId:group.id,pid:process.pid,handle:42});expect((await call('ui.focus',{nativeId,provider:'codex',includeStopped:true})).handle).toBe(42);
+test("ChatPort focus selects the exact project, pane and nested tab without launching another agent", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByTestId("service-connection")).toHaveAttribute(
+    "data-connected",
+    "true",
+  );
+  const nativeId = randomUUID(),
+    project = await call("project.create", {
+      name: "ChatPort focus fixture",
+      root: process.cwd(),
+    });
+  const session = await call("session.create", {
+    projectId: project.id,
+    title: "Exact chat target",
+    provider: "codex",
+    adapter: "cli",
+    executable: "powershell.exe",
+    args: [],
+    cliArgs: ["resume", nativeId],
+    cwd: project.root,
+  });
+  const group = project.layout;
+  const tabId = randomUUID();
+  group.tabs.push({
+    id: tabId,
+    kind: "agent",
+    title: session.title,
+    subjectId: session.id,
+  });
+  group.active = group.tabs[0].id;
+  await call("layout.save", {
+    projectId: project.id,
+    revision: project.revision,
+    layout: group,
+  });
+  await call("ui.register", { id: "main", pid: process.pid, handle: 0 });
+  const before = (await call("snapshot")).sessions.length;
+  expect(
+    (await call("ui.focus", { nativeId: randomUUID(), provider: "codex" }))
+      .found,
+  ).toBe(false);
+  const focused = await call("ui.focus", {
+    nativeId,
+    provider: "codex",
+    includeStopped: true,
+  });
+  expect(focused.found).toBe(true);
+  expect(focused.tabId).toBe(tabId);
+  expect(focused.groupId).toBe(group.id);
+  await expect(
+    page.getByRole("tab", { name: /Exact chat target/ }),
+  ).toHaveAttribute("aria-selected", "true");
+  expect((await call("snapshot")).sessions.length).toBe(before);
+  expect(
+    (await call("snapshot")).sessions.find((s: any) => s.id === session.id)
+      .state,
+  ).toBe("stopped");
+  await call("ui.register", {
+    id: "pane-" + group.id,
+    paneId: group.id,
+    pid: process.pid,
+    handle: 42,
+  });
+  expect(
+    (
+      await call("ui.focus", {
+        nativeId,
+        provider: "codex",
+        includeStopped: true,
+      })
+    ).handle,
+  ).toBe(42);
 });
 test("terminal zoom, keyboard tab switching, keyboard menus and diagnostics", async ({
   page,

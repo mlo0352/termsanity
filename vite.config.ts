@@ -40,6 +40,21 @@ export default defineConfig({
       },
     },
   ],
-  server: { host: "127.0.0.1", port: 1420, strictPort: true },
+  // Fixture HTML and extracted native runtimes are not application entry points.
+  // Scanning/watching them makes dev startup stall as recovery tests accumulate.
+  optimizeDeps: { entries: ["index.html"] },
+  server: {
+    host: "127.0.0.1",
+    port: 1420,
+    strictPort: true,
+    watch: {
+      ignored: [
+        "**/.test-data/**",
+        "**/src-tauri/target/**",
+        "**/runtime/**",
+        "**/test-results/**",
+      ],
+    },
+  },
   clearScreen: false,
 });

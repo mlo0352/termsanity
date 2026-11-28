@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { authenticode } from "./release-tools.mjs";
 
 const target = resolve("src-tauri/target");
 const run = (args) => {
@@ -27,6 +28,7 @@ if (!existsSync(binary)) {
   process.exit(1);
 }
 copyFileSync(binary, output);
+authenticode(resolve(output));
 const hash = createHash("sha256").update(readFileSync(output)).digest("hex");
 writeFileSync(`${output}.sha256`, `${hash}  ${output}\n`);
 console.log(`Portable build: ${resolve(output)}`);

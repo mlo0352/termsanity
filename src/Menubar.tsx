@@ -21,6 +21,11 @@ import {
   Activity,
   Search,
   CircleAlert,
+  Maximize2,
+  Focus,
+  NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { rpc } from "./api";
 import type { Snapshot, Project } from "./types";
@@ -31,6 +36,7 @@ type Props = {
   onNew: () => void;
   onNewAgent: () => void;
   onOpenProject: () => void;
+  onScratch: () => void;
   onSearch: () => void;
   onNeeds: () => void;
   onChanges: () => void;
@@ -38,9 +44,18 @@ type Props = {
   onYaml: () => void;
   onSettings: () => void;
   onRecovery: () => void;
+  onSetup: () => void;
+  onTemplates: () => void;
   onPage: (page: string) => void;
   refresh: () => Promise<void>;
   notify: (text: string) => void;
+  fullscreen: boolean;
+  fullscreenBusy: boolean;
+  focusMode: boolean;
+  onFullscreen: () => void;
+  onFocus: () => void;
+  sidebarVisible: boolean;
+  onSidebar: () => void;
 };
 
 type Menu = "file" | "view" | "tools";
@@ -51,6 +66,7 @@ export default function Menubar({
   onNew,
   onNewAgent,
   onOpenProject,
+  onScratch,
   onSearch,
   onNeeds,
   onChanges,
@@ -58,9 +74,18 @@ export default function Menubar({
   onYaml,
   onSettings,
   onRecovery,
+  onSetup,
+  onTemplates,
   onPage,
   refresh,
   notify,
+  fullscreen,
+  fullscreenBusy,
+  focusMode,
+  onFullscreen,
+  onFocus,
+  sidebarVisible,
+  onSidebar,
 }: Props) {
   const [open, setOpen] = useState<Menu | "">(""),
     [busy, setBusy] = useState(false);
@@ -146,16 +171,26 @@ export default function Menubar({
               hint: "Ctrl T",
             })}
             {item("New AI agent", onNewAgent, { icon: <Bot size={13} /> })}
+            {item("Open Scratchpad", onScratch, {
+              icon: <NotebookPen size={13} />,
+            })}
             {item("Open project…", onOpenProject, {
               icon: <FolderOpen size={13} />,
+            })}
+            {item("Workspace templates", onTemplates, {
+              icon: <LayoutGrid size={13} />,
             })}
             <div className="menu-separator" />
             {item("Search history and transcripts", onSearch, {
               icon: <Search size={13} />,
               hint: "Ctrl ⇧ F",
             })}
-            {item("What needs me", onNeeds, { icon: <CircleAlert size={13} /> })}
-            {item("Change summary", onChanges, { icon: <GitCompare size={13} /> })}
+            {item("What needs me", onNeeds, {
+              icon: <CircleAlert size={13} />,
+            })}
+            {item("Change summary", onChanges, {
+              icon: <GitCompare size={13} />,
+            })}
             {item("Recovery center", onRecovery, {
               icon: <ShieldCheck size={13} />,
             })}
@@ -171,13 +206,18 @@ export default function Menubar({
                 ),
               { icon: <Square size={13} />, danger: true },
             )}
-            {item("Restart stopped shells", () =>
-              void bulk("restart-shells", "Restarted shells"),
+            {item(
+              "Restart stopped shells",
+              () => void bulk("restart-shells", "Restarted shells"),
               { icon: <RotateCcw size={13} /> },
             )}
-            {item("Pause all agents", () => void bulk("pause-agents", "Paused agents"), {
-              icon: <Pause size={13} />,
-            })}
+            {item(
+              "Pause all agents",
+              () => void bulk("pause-agents", "Paused agents"),
+              {
+                icon: <Pause size={13} />,
+              },
+            )}
             {item(
               `Resume all agents${paused ? ` (${paused} paused)` : ""}`,
               () => void bulk("resume-agents", "Resumed agents"),
@@ -187,9 +227,13 @@ export default function Menubar({
             {item("Back up database", () => void backup(), {
               icon: <Database size={13} />,
             })}
-            {item("Prune history now", () => void bulk("prune", "Pruned history"), {
-              icon: <Scissors size={13} />,
-            })}
+            {item(
+              "Prune history now",
+              () => void bulk("prune", "Pruned history"),
+              {
+                icon: <Scissors size={13} />,
+              },
+            )}
             <div className="menu-separator" />
             {item("Settings", onSettings, { icon: <Settings size={13} /> })}
           </div>
@@ -199,28 +243,89 @@ export default function Menubar({
         {trigger("view", "View")}
         {open === "view" && (
           <div className="menubar-menu" role="menu">
-            {item("Workspace", () => {
-              setOpen("");
-              onPage("workspace");
-            }, { icon: <Crosshair size={13} /> })}
-            {item("Search", () => {
-              setOpen("");
-              onSearch();
-            }, { icon: <Search size={13} /> })}
-            {item("Tasks", () => {
-              setOpen("");
-              onPage("tasks");
-            }, { icon: <ListTodo size={13} /> })}
-            {item("Connections", () => {
-              setOpen("");
-              onPage("graph");
-            }, { icon: <Network size={13} /> })}
-            {item("Activity", () => {
-              setOpen("");
-              onPage("activity");
-            }, { icon: <Activity size={13} /> })}
+            <button
+              disabled={fullscreenBusy}
+              onClick={() => {
+                setOpen("");
+                onFullscreen();
+              }}
+            >
+              <Maximize2 size={13} />
+              <span>
+                {fullscreen ? "Exit full screen" : "Enter full screen"}
+              </span>
+              <kbd>F11</kbd>
+            </button>
+            {item(
+              focusMode ? "Exit focus mode" : "Enter focus mode",
+              () => {
+                setOpen("");
+                onFocus();
+              },
+              { icon: <Focus size={13} />, hint: "Shift F11" },
+            )}
+            {!focusMode &&
+              item(
+                sidebarVisible
+                  ? "Hide project sidebar"
+                  : "Show project sidebar",
+                () => {
+                  setOpen("");
+                  onSidebar();
+                },
+                {
+                  icon: sidebarVisible ? (
+                    <PanelLeftClose size={13} />
+                  ) : (
+                    <PanelLeftOpen size={13} />
+                  ),
+                },
+              )}
             <div className="menu-separator" />
-            {item("Arrange workspace", onLayout, { icon: <LayoutGrid size={13} /> })}
+            {item(
+              "Workspace",
+              () => {
+                setOpen("");
+                onPage("workspace");
+              },
+              { icon: <Crosshair size={13} /> },
+            )}
+            {item(
+              "Search",
+              () => {
+                setOpen("");
+                onSearch();
+              },
+              { icon: <Search size={13} /> },
+            )}
+            {item(
+              "Tasks",
+              () => {
+                setOpen("");
+                onPage("tasks");
+              },
+              { icon: <ListTodo size={13} /> },
+            )}
+            {item(
+              "Connections",
+              () => {
+                setOpen("");
+                onPage("graph");
+              },
+              { icon: <Network size={13} /> },
+            )}
+            {item(
+              "Activity",
+              () => {
+                setOpen("");
+                onPage("activity");
+              },
+              { icon: <Activity size={13} /> },
+            )}
+            <div className="menu-separator" />
+            {item("Arrange workspace", onLayout, {
+              icon: <LayoutGrid size={13} />,
+            })}
             {item("Workspace YAML", onYaml, { icon: <FileText size={13} /> })}
           </div>
         )}
@@ -229,8 +334,13 @@ export default function Menubar({
         {trigger("tools", "Tools")}
         {open === "tools" && (
           <div className="menubar-menu" role="menu">
+            {item("Setup & checks", onSetup, {
+              icon: <CircleAlert size={13} />,
+            })}
             {item("Needs you", onNeeds, { icon: <CircleAlert size={13} /> })}
-            {item("Change summary", onChanges, { icon: <GitCompare size={13} /> })}
+            {item("Change summary", onChanges, {
+              icon: <GitCompare size={13} />,
+            })}
             {item("Recovery center", onRecovery, {
               icon: <ShieldCheck size={13} />,
             })}

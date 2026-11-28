@@ -2,6 +2,7 @@ import { Terminal } from "@xterm/headless";
 import { randomUUID } from "node:crypto";
 import { NativeInput } from "./native-input";
 import { promptState } from "./cli-screen";
+import { windowsPty } from "./terminal-platform";
 import type {
   CliActivity,
   CliStatus,
@@ -9,6 +10,31 @@ import type {
   PromptBackup,
 } from "../src/types";
 import type { Store } from "./storage";
+
+/** Older builds confused imperfect text capture with an unsent prompt.
+ * Keep every copy and ID, but put Enter-submitted messages in sent history.
+ * Interrupted turns have their own conversation warning, not a resend prompt.
+ */
+export function repairSubmittedBackups(store: Store) {
+  store.transaction(() => {
+    const rows = store.db
+      .prepare(
+        "SELECT json FROM resources WHERE kind='prompt-backup' AND json_extract(json,'$.kind')='submitted' AND json_extract(json,'$.status')='needs-review'",
+      )
+      .all();
+    for (const row of rows) {
+      const b = JSON.parse(String(row.json)) as PromptBackup;
+      store.put("prompt-backup", {
+        ...b,
+        status: "sent",
+        textUncertain:
+          b.textUncertain || b.detail?.startsWith("Recovery copy:"),
+        detail:
+          "Sent to the CLI. Copy retained in history; check the conversation for turn completion.",
+      });
+    }
+  });
+}
 
 export function recoverLostInput(store: Store, sessionId: string) {
   store.transaction(() => {
@@ -29,12 +55,14 @@ export function recoverLostInput(store: Store, sessionId: string) {
     for (const b of store
       .all<PromptBackup>("prompt-backup", s.projectId)
       .filter((b) => b.sessionId === sessionId))
-      if (["queued", "submitted"].includes(b.status))
+      if (b.status === "queued" || b.status === "submitted")
         store.put("prompt-backup", {
           ...b,
-          status: "needs-review",
+          status: b.status === "submitted" ? "sent" : "needs-review",
           detail:
-            "The terminal ended. Check history before restoring this saved input.",
+            b.status === "submitted"
+              ? "Sent before the terminal ended. Check the conversation for turn completion."
+              : "The terminal ended before this queued prompt was confirmed sent. Review before restoring it.",
         });
   });
 }
@@ -45,6 +73,7 @@ export class CliMonitor {
     rows: 30,
     scrollback: 100,
     allowProposedApi: true,
+    windowsPty: windowsPty(),
   });
   private input = new NativeInput();
   private tail = "";
@@ -81,16 +110,16 @@ export class CliMonitor {
       sessionId: s.id,
       text,
       kind,
-      status: uncertain
-        ? "needs-review"
-        : kind === "queued"
+      status:
+        kind === "queued"
           ? "queued"
           : kind === "submitted"
             ? "submitted"
             : "needs-review",
+      textUncertain: uncertain,
       createdAt: new Date().toISOString(),
       detail: uncertain
-        ? "Recovery copy: check the text and terminal history before sending again."
+        ? "Copy may differ from CLI edits or history navigation. The original input was forwarded to the CLI."
         : kind === "queued"
           ? "Queued with Tab in the CLI; this backup is never automatically replayed."
           : "Copy of input submitted directly in the CLI.",
@@ -98,6 +127,7 @@ export class CliMonitor {
     this.changed();
   }
   replay(data: string, pid?: number, cli?: CliStatus) {
+    this.inputEnabled = false;
     const saved = this.store
       .all<any>("native-draft")
       .find((d) => d.id === this.sessionId);
@@ -128,9 +158,16 @@ export class CliMonitor {
         const next = last[1].match(/(?:^|:)state=(\w+)/)?.[1];
         if (next === "working") {
           if (this.state === "idle" && !replay) {
-            const queued = this.backups()
-              .filter((b) => b.status === "queued")
-              .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+            const submitted = this.store.db
+              .prepare(
+                "SELECT 1 FROM resources WHERE kind='prompt-backup' AND json_extract(json,'$.sessionId')=? AND json_extract(json,'$.status')='submitted' LIMIT 1",
+              )
+              .get(this.sessionId);
+            const queued =
+              !submitted &&
+              this.backups()
+                .filter((b) => b.status === "queued")
+                .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
             if (queued)
               this.store.put("prompt-backup", {
                 ...queued,
@@ -141,12 +178,17 @@ export class CliMonitor {
           }
           this.nativeBusy = true;
           this.publish("working", "Codex is working");
-        } else if (next === "idle") {
+        } else if (next === "idle" || next === "done") {
           this.nativeBusy = false;
           this.publish("idle", "Codex is waiting for input");
-        } else if (next === "blocked") {
+        } else if (next === "blocked" || next === "error") {
           this.nativeBusy = false;
-          this.publish("attention", "Codex needs input");
+          this.publish(
+            "attention",
+            next === "error"
+              ? "Codex reported an error; review the last turn"
+              : "Codex needs input",
+          );
         }
         this.tail = combined.slice(last.index! + last[0].length).slice(-12000);
       }
@@ -200,6 +242,16 @@ export class CliMonitor {
       cli.detail,
     );
   }
+  nativeEvent(event: { kind: string; active?: boolean }) {
+    // Child agents and delayed completion hooks from another chat cannot
+    // settle input belonging to the visible conversation.
+    if (event.active === false || !this.inputEnabled) return;
+    if (event.kind === "complete") {
+      this.completeSubmitted();
+      this.nativeBusy = false;
+      this.publish("idle", "The provider finished its turn");
+    }
+  }
   resize(cols: number, rows: number) {
     this.screen.resize(
       Math.max(2, Math.min(500, cols)),
@@ -241,22 +293,8 @@ export class CliMonitor {
     this.changed();
   }
   private publish(state: CliActivity["state"], detail: string) {
-    if (state === "idle" && this.state === "working") {
-      const pending = this.store.db
-        .prepare(
-          "SELECT json FROM resources WHERE kind='prompt-backup' AND project_id=? AND json_extract(json,'$.sessionId')=? AND json_extract(json,'$.status')='submitted'",
-        )
-        .all(this.session().projectId, this.sessionId);
-      for (const row of pending) {
-        const b = JSON.parse(String(row.json));
-        this.store.put("prompt-backup", {
-          ...b,
-          status: "completed",
-          detail:
-            "The provider reported that the turn finished. Text copy retained for recovery.",
-        });
-      }
-    }
+    if (this.inputEnabled && state === "idle" && this.state === "working")
+      this.completeSubmitted();
     this.state = state;
     const value = JSON.stringify([this.provider, state, detail]);
     if (value === this.lastActivity) return;
@@ -274,6 +312,23 @@ export class CliMonitor {
     });
     this.changed();
   }
+  private completeSubmitted() {
+    const pending = this.store.db
+      .prepare(
+        "SELECT json FROM resources WHERE kind='prompt-backup' AND project_id=? AND json_extract(json,'$.sessionId')=? AND json_extract(json,'$.status')='submitted'",
+      )
+      .all(this.session().projectId, this.sessionId);
+    for (const row of pending) {
+      const b = JSON.parse(String(row.json));
+      this.store.put("prompt-backup", {
+        ...b,
+        status: "completed",
+        detail:
+          "The provider reported that the turn finished. Text copy retained for recovery.",
+      });
+    }
+  }
+
   dispose() {
     clearTimeout(this.timer);
     this.screen.dispose();

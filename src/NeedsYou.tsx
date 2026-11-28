@@ -46,7 +46,8 @@ export function needsFor(data: Snapshot, project: Project): Need[] {
       approvalId: a.id,
     });
   for (const d of data.deliveries.filter(
-    (x) => x.projectId === project.id && ["uncertain", "failed"].includes(x.status),
+    (x) =>
+      x.projectId === project.id && ["uncertain", "failed"].includes(x.status),
   ))
     needs.push({
       key: "delivery:" + d.id,
@@ -73,14 +74,20 @@ export function needsFor(data: Snapshot, project: Project): Need[] {
       taskId: t.id,
     });
   for (const s of data.sessions.filter(
-    (x) => x.projectId === project.id && x.state === "interrupted",
+    (x) =>
+      x.projectId === project.id &&
+      (x.state === "interrupted" ||
+        (x.recoveryNotice && !x.recoveryNotice.acknowledgedAt)),
   ))
     needs.push({
       key: "session:" + s.id,
       kind: "session",
       title: `${s.title} needs recovery`,
-      detail: s.error || "The terminal host stopped. Recorded output is intact.",
-      at: new Date().toISOString(),
+      detail:
+        s.recoveryNotice?.detail ||
+        s.error ||
+        "The terminal host stopped. Recorded output is intact.",
+      at: s.recoveryNotice?.at || new Date().toISOString(),
       sessionId: s.id,
     });
   for (const b of (data.promptBackups || []).filter(
@@ -125,9 +132,11 @@ export default function NeedsYou({
   refresh: () => Promise<void>;
 }) {
   const needs = useMemo(() => needsFor(data, project), [data, project]);
-  const [summary, setSummary] = useState<
-    { projectId: string; agentId?: string; title: string } | null
-  >(null);
+  const [summary, setSummary] = useState<{
+    projectId: string;
+    agentId?: string;
+    title: string;
+  } | null>(null);
   const [busy, setBusy] = useState("");
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {

@@ -4,13 +4,23 @@ import { randomUUID } from "node:crypto";
 import type { Event } from "../src/types";
 export function redact(text: string) {
   return text
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/-]+=*/gi, "$1 [REDACTED]")
+    .replace(/\b(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
+    .replace(
+      /([?&](?:api[_-]?key|access[_-]?token|token|auth|password|secret)=)[^&#\s]*/gi,
+      "$1[REDACTED]",
+    )
     .replace(
       /\b(?:sk-[a-zA-Z0-9_-]{12,}|gh[pousr]_[a-zA-Z0-9]{15,})\b/g,
       "[REDACTED]",
     )
     .replace(
-      /((?:api[_-]?key|authorization|password|secret|access[_-]?token)\s*[:=]\s*["']?)([^\s"',;]{4,})/gi,
-      "$1[REDACTED]",
+      /((?:api[_-]?key|authorization|password|secret|access[_-]?token)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)/gi,
+      (_, prefix: string, value: string) =>
+        prefix +
+        (['"', "'"].includes(value[0])
+          ? value[0] + "[REDACTED]" + value[0]
+          : "[REDACTED]"),
     );
 }
 export type Sealer = {
@@ -65,7 +75,9 @@ export class Store {
   count(kind: string, project?: string) {
     const row = project
       ? this.db
-          .prepare("SELECT COUNT(*) AS n FROM resources WHERE kind=? AND project_id=?")
+          .prepare(
+            "SELECT COUNT(*) AS n FROM resources WHERE kind=? AND project_id=?",
+          )
           .get(kind, project)
       : this.db
           .prepare("SELECT COUNT(*) AS n FROM resources WHERE kind=?")
@@ -169,8 +181,7 @@ export class Store {
     }
     if (filters.length) sql += " WHERE " + filters.join(" AND ");
     sql +=
-      " ORDER BY e.seq DESC LIMIT " +
-      (q && sealed ? Math.max(max, 8000) : max);
+      " ORDER BY e.seq DESC LIMIT " + (q && sealed ? Math.max(max, 8000) : max);
     const rows = (this.db.prepare(sql).all(...args) as any[]).map((r) => ({
       seq: r.seq,
       id: r.id,

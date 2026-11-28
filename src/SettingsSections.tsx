@@ -44,9 +44,7 @@ function useUpdate({ notify, refresh }: Pick<Base, "notify" | "refresh">) {
 export function AppearanceSection({ data, notify, refresh }: Base) {
   const { busy, update } = useUpdate({ notify, refresh });
   const theme = data.settings.theme;
-  const [size, setSize] = useState(
-    String(data.settings.terminal.fontSize),
-  );
+  const [size, setSize] = useState(String(data.settings.terminal.fontSize));
   useEffect(
     () => setSize(String(data.settings.terminal.fontSize)),
     [data.settings.terminal.fontSize],
@@ -175,8 +173,14 @@ export function NotificationsSection({ data, notify, refresh }: Base) {
                   const file = e.dataTransfer.files[0];
                   const path = (file as any)?.path as string | undefined;
                   if (path)
-                    void update({ notifications: { soundPath: path } }, "Sound set");
-                  else notify("Drop the sound file while running the desktop app.");
+                    void update(
+                      { notifications: { soundPath: path } },
+                      "Sound set",
+                    );
+                  else
+                    notify(
+                      "Drop the sound file while running the desktop app.",
+                    );
                 }}
               />
               <button
@@ -198,32 +202,6 @@ export function NotificationsSection({ data, notify, refresh }: Base) {
           "Pop the Needs-you panel over everything",
           "Opens when a new approval, finished task or held prompt appears.",
         )}
-      </div>
-      <div className="channels">
-        <div className="menu-label">AWAY FROM THIS COMPUTER · COMING SOON</div>
-        {(
-          [
-            ["push", "Push to phone", Smartphone],
-            ["email", "Email", Mail],
-            ["sms", "Text message", MessageSquare],
-          ] as const
-        ).map(([key, label, Icon]) => (
-          <label key={key} className="channel">
-            <input
-              type="checkbox"
-              checked={n.channels[key]}
-              disabled
-              aria-label={label}
-            />
-            <Icon size={14} />
-            <span>{label}</span>
-            <small>Not built yet</small>
-          </label>
-        ))}
-        <p>
-          These switches are placeholders for the delivery you will configure
-          later. Nothing is sent off this machine today.
-        </p>
       </div>
     </div>
   );
@@ -317,7 +295,9 @@ export function RetentionSection({ data, notify, refresh }: Base) {
           <span>{stats.chatFiles} files</span>
           <span>{stats.outbox} held prompts</span>
           {stats.oldestEvent && (
-            <span>oldest {new Date(stats.oldestEvent).toLocaleDateString()}</span>
+            <span>
+              oldest {new Date(stats.oldestEvent).toLocaleDateString()}
+            </span>
           )}
         </div>
       )}
@@ -406,7 +386,12 @@ export function PrivacySection({ data, notify, refresh }: Base) {
       ) : vault.unlocked ? (
         <>
           <div className="settings-actions">
-            <button disabled={busy} onClick={() => void run(() => rpc("vault.lock"), "History locked")}>
+            <button
+              disabled={busy}
+              onClick={() =>
+                void run(() => rpc("vault.lock"), "History locked")
+              }
+            >
               <Lock size={14} />
               Lock now
             </button>
@@ -443,14 +428,20 @@ export function PrivacySection({ data, notify, refresh }: Base) {
               onChange={(e) => setPassword(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter")
-                  void run(() => rpc("vault.unlock", { password }), "History unlocked");
+                  void run(
+                    () => rpc("vault.unlock", { password }),
+                    "History unlocked",
+                  );
               }}
             />
             <button
               className="primary"
               disabled={busy || !password}
               onClick={() =>
-                void run(() => rpc("vault.unlock", { password }), "History unlocked")
+                void run(
+                  () => rpc("vault.unlock", { password }),
+                  "History unlocked",
+                )
               }
             >
               <Unlock size={14} />
@@ -495,7 +486,9 @@ export function ChatSourcesSection({ data, notify, refresh }: Base) {
           onChange={(e) =>
             void update(
               { chatIndex: { enabled: e.target.checked } },
-              e.target.checked ? "Transcript indexing on" : "Transcript indexing off",
+              e.target.checked
+                ? "Transcript indexing on"
+                : "Transcript indexing off",
             )
           }
         />
@@ -516,7 +509,10 @@ export function ChatSourcesSection({ data, notify, refresh }: Base) {
               onChange={(e) =>
                 void update({
                   chatIndex: {
-                    sources: { ...data.settings.chatIndex.sources, [s.id]: e.target.checked },
+                    sources: {
+                      ...data.settings.chatIndex.sources,
+                      [s.id]: e.target.checked,
+                    },
                   },
                 })
               }

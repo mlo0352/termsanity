@@ -15,6 +15,7 @@ import { readJSON } from "./common";
 import { normalizePrompt } from "./cli-screen";
 
 type Hooks = {
+  canDeliver?: (sessionId: string) => boolean;
   host: (id: string) => WebSocket | undefined;
   changed: () => void;
   event: (
@@ -62,6 +63,10 @@ export class DeliveryRouter {
       id: randomUUID(),
       projectId: agent.projectId,
       agentId: agent.id,
+      conversationId:
+        agent.nativeSessionId ||
+        this.store.get<Session>("session", agent.terminalId).conversation
+          ?.nativeId,
       kind,
       ...(kind === "task" ? { taskId: resourceId } : { messageId: resourceId }),
       text: prompt,
@@ -291,6 +296,8 @@ export class DeliveryRouter {
       createdAt: new Date().toISOString(),
       order: Date.now(),
       hostEpoch: undefined,
+      conversationId: this.store.get<Agent>("agent", old.agentId)
+        .nativeSessionId,
       error: undefined,
       result: undefined,
       deliveredAt: undefined,
@@ -371,6 +378,7 @@ export class DeliveryRouter {
       const a = this.store.get<Agent>("agent", agentId),
         session = this.store.get<Session>("session", a.terminalId);
       await this.reconcile(a, session);
+      if (this.hooks.canDeliver?.(session.id) === false) return;
       const all = this.store
         .all<Delivery>("delivery", a.projectId)
         .filter((d) => d.agentId === a.id);
@@ -393,9 +401,26 @@ export class DeliveryRouter {
         )[0];
       if (!delivery) return;
       if (
+        delivery.conversationId &&
+        delivery.conversationId !==
+          (a.nativeSessionId || session.conversation?.nativeId)
+      ) {
+        this.status(
+          delivery,
+          "uncertain",
+          "This prompt belongs to another conversation opened in this terminal. Resume that conversation, or review and retry it explicitly for the selected chat.",
+        );
+        if (delivery.taskId)
+          this.store.put("task", {
+            ...this.store.get<Task>("task", delivery.taskId),
+            status: "interrupted",
+          });
+        return;
+      }
+      if (
         delivery.actor.startsWith("agent:") &&
         !this.store
-          .all("edge", a.projectId)
+          .all("edge")
           .some(
             (e) =>
               e.source === delivery.actor.slice(6) &&

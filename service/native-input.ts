@@ -67,7 +67,7 @@ export class NativeInput {
           /^\x1b(?:\[[0-?]*[ -/]*[@-~]|O[A-Za-z]|[\r\nbf])/,
         );
         if (!match) {
-          if (this.pending.length < 16 && !/[A-Za-z~\r\n]$/.test(this.pending))
+          if (this.pending.length < 64 && !/[A-Za-z~\r\n]$/.test(this.pending))
             return;
           this.uncertain = true;
           this.pending = this.pending.slice(1);
@@ -99,7 +99,13 @@ export class NativeInput {
           this.text =
             this.text.slice(0, this.cursor) +
             this.text.slice(this.cursor + next());
-        else if (seq === "\x1b\r" || seq === "\x1b\n") insert("\n");
+        else if (
+          seq === "\x1b\r" ||
+          seq === "\x1b\n" ||
+          seq === "\x1b[13;28;13;1;16;1_"
+        )
+          insert("\n");
+        else if (seq === "\x1b[13;28;13;0;16;1_") continue;
         else if (!/\[(?:[\d;]*[cRn]|200~|201~)$/.test(seq))
           this.uncertain = true;
         continue;

@@ -93,17 +93,24 @@ test(
       await writeFile(pathExe, "");
       process.env.PATH = bin;
       assert.equal(provider.opencodeCommand().command, pathExe);
+      // opencode must not upgrade the exe it is running: npm cannot unlink it,
+      // and the resulting notice blocks the prompt.
       assert.deepEqual(
         launch.cliLaunch(
           { launch: "opencode", cliArgs: ["--model", "opencode/deepseek"] },
           host,
           "epoch",
         ),
-        { command: pathExe, args: ["--model", "opencode/deepseek"] },
+        {
+          command: pathExe,
+          args: ["--model", "opencode/deepseek"],
+          env: { OPENCODE_DISABLE_AUTOUPDATE: "1" },
+        },
       );
       assert.deepEqual(launch.cliLaunch({ launch: "freebuff" }, host, "epoch"), {
         command: process.execPath,
         args: [npmFreebuff],
+        env: {},
       });
       // A custom npm prefix is honored when the standard folder is empty.
       const prefix = join(root, "custom-prefix");

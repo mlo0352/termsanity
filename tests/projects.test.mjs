@@ -21,7 +21,7 @@ async function until(fn, timeout = 25000) {
 }
 
 test(
-  "projects can be deleted, including the only one, which leaves a fresh workspace",
+  "projects can be deleted without removing the permanent Scratchpad or project files",
   { timeout: 60000 },
   async (t) => {
     const dir = resolve(".test-data", "projects-" + randomUUID());
@@ -68,33 +68,20 @@ test(
       return r.ok;
     });
 
-    const first = (await call("snapshot")).projects[0];
-    const second = await call("project.create", {
-      name: "Second",
-      root: first.root,
-    });
+    const scratch = (await call("snapshot")).projects[0];
+    assert.equal(scratch.scratch, true);
+    await assert.rejects(call("project.delete", { id: scratch.id }), /permanent/);
+    const first = await call("project.create", { name: "First", root: scratch.root });
+    const child = await call("project.create", { name: "Child", root: scratch.root, parentId: first.id });
     const removed = await call("project.delete", { id: first.id });
-    assert.equal(removed.replacementId, undefined);
+    assert.equal(removed.replacementId, scratch.id);
     let snap = await call("snapshot");
-    assert.deepEqual(
-      snap.projects.map((p) => p.id),
-      [second.id],
-    );
-
-    // Deleting the last project must not leave the workspace with nowhere to run.
-    const last = await call("project.delete", { id: second.id });
-    assert.equal(typeof last.replacementId, "string");
+    assert.equal(snap.projects.some((p) => p.id === first.id), false);
+    assert.equal(snap.projects.find((p) => p.id === child.id).parentId, undefined);
+    await call("project.delete", { id: child.id });
     snap = await call("snapshot");
-    assert.equal(snap.projects.length, 1);
-    const replacement = snap.projects[0];
-    assert.equal(replacement.id, last.replacementId);
-    assert.notEqual(replacement.id, second.id);
-    assert.equal(replacement.root, second.root);
-    assert.equal(replacement.layout.tabs.length, 0);
-    assert.equal(snap.sessions.filter((s) => s.projectId === second.id).length, 0);
-    assert.equal(
-      snap.events.filter((e) => e.projectId === second.id).length,
-      0,
-    );
+    assert.deepEqual(snap.projects.map((p) => p.id), [scratch.id]);
+    assert.equal(snap.projects[0].root, scratch.root);
+
   },
 );

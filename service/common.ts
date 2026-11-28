@@ -7,9 +7,10 @@ import {
   closeSync,
   unlinkSync,
   statSync,
+  fsyncSync,
 } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 export const token = () => randomBytes(32).toString("hex");
 export function readJSON(file: string) {
   try {
@@ -19,9 +20,37 @@ export function readJSON(file: string) {
   }
 }
 export function atomicJSON(file: string, value: any) {
-  const tmp = file + "." + process.pid + ".tmp";
-  writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
-  renameSync(tmp, file);
+  const tmp = file + "." + process.pid + "." + randomUUID() + ".tmp";
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, "wx", 0o600);
+    writeFileSync(fd, JSON.stringify(value));
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, file);
+        return;
+      } catch (error: any) {
+        // Windows scanners/readers can briefly deny a replace. Keep the old
+        // complete file throughout; never unlink it to force a rename through.
+        if (attempt >= 8 || !["EPERM", "EACCES", "EBUSY"].includes(error.code))
+          throw error;
+        Atomics.wait(
+          new Int32Array(new SharedArrayBuffer(4)),
+          0,
+          0,
+          Math.min(8 * 2 ** attempt, 100),
+        );
+      }
+    }
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    try {
+      unlinkSync(tmp);
+    } catch {}
+  }
 }
 export function alive(pid: number) {
   try {
