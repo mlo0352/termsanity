@@ -42,7 +42,7 @@ export function source() {
   ]);
   if (dirty)
     throw Error(
-      "Commit the reviewed source before building a release. A release must match its source commit.",
+      "Commit the reviewed source before building a release. A release must match its source commit. Changed paths:\n" + dirty,
     );
   return capture("git", ["rev-parse", "HEAD"]);
 }

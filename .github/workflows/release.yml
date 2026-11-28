@@ -57,6 +57,11 @@ jobs:
             runtime/THIRD_PARTY_NOTICES.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Report changed source paths
+        if: failure()
+        run: |
+          git status --short
+          git diff --stat
       - name: Retain diagnostic evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

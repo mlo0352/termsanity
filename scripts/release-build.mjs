@@ -47,6 +47,7 @@ const check = (name, fn) => {
   const at = Date.now();
   console.log("\nChecking " + name);
   fn();
+  if (source() !== commit) throw Error("The release source changed during " + name);
   checks.push({ name, status: "passed", milliseconds: Date.now() - at });
   if (process.env.GITHUB_ACTIONS === "true")
     console.log("::notice title=TermSanity validation::" + name + " passed");
@@ -55,9 +56,11 @@ check("version/type check", () => node(npm, ["run", "check"]));
 // Exercise service/browser behavior before the costly native compilation.
 // The final native build rebuilds this same committed frontend/runtime.
 node(npm, ["run", "build"]);
+if (source() !== commit) throw Error("The frontend build changed release source.");
 check("service tests", () => node(npm, ["test"]));
 check("UI tests", () => node(npm, ["run", "test:ui"]));
 node(npm, ["run", "dist"]);
+if (source() !== commit) throw Error("The native build changed release source.");
 check("Rust tests", () =>
   run("cargo", [
     "test",
