@@ -6,8 +6,11 @@ import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
+import { realpathSync } from "node:fs";
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const canonicalPath = (path) =>
+  realpathSync.native(path).replace(/\\/g, "/").toLowerCase();
 async function until(fn, timeout = 15000) {
   const end = Date.now() + timeout;
   let last;
@@ -344,8 +347,7 @@ test(
           );
           return (
             s.lastCwd &&
-            s.lastCwd.replace(/\\/g, "/").toLowerCase() ===
-              process.env.TEMP.replace(/\\/g, "/").toLowerCase()
+            canonicalPath(s.lastCwd) === canonicalPath(process.env.TEMP)
           );
         });
         shellPid = (await call("snapshot")).sessions.find(
@@ -553,8 +555,8 @@ test(
         assert.equal(recovered.restarted, true);
         assert.notEqual(recovered.pid, shellPid);
         assert.equal(
-          recovered.lastCwd.replace(/\\/g, "/").toLowerCase(),
-          process.env.TEMP.replace(/\\/g, "/").toLowerCase(),
+          canonicalPath(recovered.lastCwd),
+          canonicalPath(process.env.TEMP),
         );
         assert.ok(
           (

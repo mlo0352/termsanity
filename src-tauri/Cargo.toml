@@ -1,6 +1,6 @@
 [package]
 name = "termsanity"
-version = "0.2.14"
+version = "0.2.15"
 description = "A recoverable local terminal workspace"
 authors = ["TermSanity contributors"]
 edition = "2021"

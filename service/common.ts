@@ -28,6 +28,7 @@ export function atomicJSON(file: string, value: any) {
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
+    const replaceDeadline = performance.now() + 3000;
     for (let attempt = 0; ; attempt++) {
       try {
         renameSync(tmp, file);
@@ -35,7 +36,10 @@ export function atomicJSON(file: string, value: any) {
       } catch (error: any) {
         // Windows scanners/readers can briefly deny a replace. Keep the old
         // complete file throughout; never unlink it to force a rename through.
-        if (attempt >= 8 || !["EPERM", "EACCES", "EBUSY"].includes(error.code))
+        if (
+          performance.now() >= replaceDeadline ||
+          !["EPERM", "EACCES", "EBUSY"].includes(error.code)
+        )
           throw error;
         Atomics.wait(
           new Int32Array(new SharedArrayBuffer(4)),

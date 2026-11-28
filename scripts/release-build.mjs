@@ -8,6 +8,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { resolve, join, dirname } from "node:path";
+import { requireGuiIsolation } from "../tests/gui-isolation.mjs";
 import {
   node,
   run,
@@ -18,6 +19,9 @@ import {
   requiredChecks,
   repo,
 } from "./release-common.mjs";
+// Validation starts terminal processes and exercises the shared clipboard.
+// Refuse before any build or subprocess when no hosted test desktop exists.
+requireGuiIsolation({ physicalInput: true });
 const version = pkg().version,
   commit = source(),
   out = stage(version),

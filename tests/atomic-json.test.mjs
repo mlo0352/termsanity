@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
+import { mkdir, writeFile, readFile, readdir, open } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { until } from "./tooling-helper.mjs";
 const root = resolve(".test-data", "atomic-json-" + randomUUID());
@@ -27,12 +27,13 @@ test("a transient Windows sharing lock does not crash an atomic checkpoint or re
     script,
     "$ErrorActionPreference='Stop'\n$taskFile=[IO.File]::Open($env:TERMSANITY_LOCK_FILE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)\ntry{[IO.File]::WriteAllText($env:TERMSANITY_LOCK_READY,'ready');Start-Sleep -Milliseconds 200}finally{$taskFile.Dispose()}\n",
   );
+  const log = await open(join(root, "lock.log"), "a");
   const child = spawn(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-File", script],
     {
       windowsHide: true,
-      stdio: "ignore",
+      stdio: ["ignore", log.fd, log.fd],
       env: {
         ...process.env,
         TERMSANITY_LOCK_FILE: file,
@@ -40,6 +41,7 @@ test("a transient Windows sharing lock does not crash an atomic checkpoint or re
       },
     },
   );
+  await log.close();
   t.after(() => child.kill());
   await until(async () => (await readFile(ready, "utf8")) === "ready");
   atomicJSON(file, { new: true });

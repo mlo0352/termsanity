@@ -2,7 +2,7 @@
 
 ## Test desktop isolation
 
-All visible testing must use a separate verified inactive test desktop or GitHub-hosted Windows CI. Never open/focus test windows on the user's work desktop, switch the active desktop, or simulate physical input against it. A hidden launcher does not guarantee an invisible child window. Physical input and shared-clipboard checks must use hosted CI. Do not spoof CI/desktop markers to bypass guards. Headless service/unit/browser checks may run locally.
+All visible testing must use a separate verified inactive test desktop or GitHub-hosted Windows CI. Never open/focus test windows on the user's work desktop, switch the active desktop, or simulate physical input against it. A hidden launcher does not guarantee an invisible child window. Physical input and shared-clipboard checks must use hosted CI. Do not spoof CI/desktop markers to bypass guards. Local headless maintenance must not spawn test workers, terminal processes or browser windows.
 
 Native test scripts enforce this with `tests/gui-isolation.mjs`. The release workflow supplies a hosted desktop. Follow the same rule for ad-hoc tools, installers, browser previews and future test scripts. Requested production deployment is distinct from a test.
 
