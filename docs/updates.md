@@ -20,6 +20,8 @@ npm run release:publish
 
 The version command updates package/package-lock, Cargo/Cargo.lock, Tauri and service versions together. Publishing requires a clean source tree, checks the repository and tag, pushes the reviewed commit/tag, and watches the GitHub release workflow. It never force-moves a version tag or overwrites published release assets.
 
+Builds consume the committed platform icons. When branding changes, run `npm run icons`, review the generated assets alongside `app-icon.svg`, and commit them before publishing. Icon generation is separate because macOS/Android outputs can vary across build hosts; a Windows release must not rewrite unrelated source assets.
+
 If the terminal/computer stops while GitHub is building, reconnect and run:
 
 ```powershell
