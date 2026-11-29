@@ -1,6 +1,13 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import {
   existsSync,
   openSync,
@@ -2603,11 +2610,37 @@ export async function runCoordinator(dir: string) {
               "The saved conversation ID is missing. Paste the exact conversation ID to resume, or explicitly choose New conversation. A fresh chat was not started.",
             );
           cliArgs = exactResumeArgs(a.provider, cliArgs, nativeId);
-          if (a.provider === "freebuff")
+          if (a.provider === "freebuff") {
+            const bucket = (value: Session) => {
+              const name = basename(
+                freebuffCwd(value.lastCwd || value.cwd, value.cliArgs),
+              );
+              return process.platform === "win32" ? name.toLowerCase() : name;
+            };
+            const inUse = store.all<Session>("session").some((other) => {
+              if (
+                other.id === sid ||
+                !other.agentId ||
+                (!starting.has(other.id) &&
+                  !["starting", "running"].includes(other.state))
+              )
+                return false;
+              const owner = store.get<Agent>("agent", other.agentId);
+              return (
+                owner.provider === "freebuff" &&
+                savedConversation(other, owner) === nativeId &&
+                bucket(other) === bucket(s)
+              );
+            });
+            if (inUse)
+              throw Error(
+                "This Freebuff chat is already open in another TermSanity tab. That terminal was left running.",
+              );
             verifyFreebuffResume(
               freebuffCwd(s.lastCwd || s.cwd, cliArgs),
               nativeId,
             );
+          }
           store.put("agent", { ...a, nativeSessionId: nativeId });
         } else if (request.intent === "new") {
           cliArgs = conversationOptions(cliArgs);

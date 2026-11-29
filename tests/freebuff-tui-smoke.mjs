@@ -237,6 +237,16 @@ test(
       assert.ok(originalId, "the actual child's native chat ID was recorded");
       await s.rpc("session.stop", { id: session.id });
       await until(async () => (await snapshot()).session.state === "stopped");
+      await until(
+        async () =>
+          !(
+            await s.rpc("session.conversationPreview", {
+              id: session.id,
+              nativeId: originalId,
+            })
+          ).conversation.active,
+        25000,
+      );
       const source = join(config, "projects", "workspace", "chats", originalId);
       const decoyId = "2099-01-01T00-00-00.000Z",
         decoy = join(config, "projects", "workspace", "chats", decoyId);

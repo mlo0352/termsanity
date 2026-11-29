@@ -431,6 +431,10 @@ export default function TerminalView({
     send({ type: "release", id: s.id });
   }, [active, s.id]);
   const run = async (intent?: "resume" | "new" | "shell") => {
+    if (needsId && agent?.provider === "freebuff" && !intent) {
+      setHistoryOpen(true);
+      return;
+    }
     if (launching) return;
     setLaunching(true);
     setLaunchError("");
