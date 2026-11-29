@@ -365,6 +365,17 @@ export async function runHost(dir: string, id: string) {
       const url = new URL(req.url || "/", "http://127.0.0.1");
       if (url.pathname === "/chat/new" && req.method === "POST") {
         analyze();
+        const settledBy = Date.now() + 1500;
+        while (
+          !automation &&
+          !active &&
+          status.state === "unknown" &&
+          exitCode === undefined &&
+          Date.now() < settledBy
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          analyze();
+        }
         if (
           automation ||
           active ||

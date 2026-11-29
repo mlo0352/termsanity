@@ -922,7 +922,12 @@ export function GraphPane({ data, project, notify }: Common) {
             setCaps(["observe", "message"]);
           }}
           onEdgeClick={(_, e) => setSelected(e.id)}
-          onNodeClick={(_, n) => {
+          onNodeClick={(event, n) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest(".react-flow__handle")
+            )
+              return;
             if (data.agents.some((a) => a.id === n.id)) setInspected(n.id);
           }}
           fitView

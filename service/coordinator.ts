@@ -3059,7 +3059,10 @@ export async function runCoordinator(dir: string) {
               source: "saved",
             });
           store.put("agent", { ...a, nativeSessionId: undefined });
-          setSession({
+          // Persist intent before the CLI can report its new ID, but publish
+          // the UI change only after acceptance. Painting this notice early
+          // resizes the terminal and invalidates its just-checked ready state.
+          store.put("session", {
             ...s,
             conversation: undefined,
             resumeRequest: undefined,
