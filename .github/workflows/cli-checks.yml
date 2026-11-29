@@ -16,8 +16,13 @@ jobs:
       - run: npm ci
       - run: npm install --global @openai/codex@0.172.0 opencode-ai@1.19.6 freebuff@0.2.36
       - run: freebuff --version
+      - run: ./scripts/Initialize-CiFreebuff.ps1
       - run: npm run build
+        id: build
+      - run: npx playwright install chromium
       - run: node --test --test-concurrency=1 tests/cli-options.test.mjs tests/freebuff-tui.test.mjs
+      - run: npx playwright test tests/ui/add-resume.spec.ts
+        if: always() && steps.build.outcome == 'success'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -28,4 +33,5 @@ jobs:
             .test-data/freebuff-tui-*/terminal.json
             .test-data/freebuff-tui-*/hosts/*.log
             .test-data/freebuff-tui-*/config/logs/
+            test-results/
           retention-days: 7

@@ -1366,7 +1366,7 @@ export async function runCoordinator(dir: string) {
             );
           cliArgs = exactResumeArgs(
             agent.provider,
-            session.cliArgs || [],
+            session.cliArgs ?? providerDefaultArgs(agent.provider),
             nativeId,
           );
           // An old explicit --cd must not override the destination on resume.

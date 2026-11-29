@@ -72,6 +72,55 @@ async function paste(input: any, text: string) {
     );
   }, text);
 }
+
+test("Claude opens with no-approval defaults and plain optional extra options", async ({
+  page,
+}) => {
+  for (const ask of [false, true]) {
+    const dialog = await openAgent(page);
+    await dialog.getByLabel("Provider", { exact: true }).selectOption("claude");
+    await expect(dialog.getByLabel("Approvals", { exact: true })).toHaveValue(
+      "unattended",
+    );
+    await expect(
+      dialog.getByText("Extra options", { exact: true }),
+    ).not.toBeVisible();
+    if (ask)
+      await dialog.getByLabel("Approvals", { exact: true }).selectOption("ask");
+    await dialog.getByText("Advanced", { exact: true }).click();
+    await expect(
+      dialog.getByLabel("Extra options", { exact: true }),
+    ).toHaveValue("");
+    await dialog
+      .getByLabel("Extra options", { exact: true })
+      .fill('--model sonnet --add-dir "C:\\My Project"');
+    const start = dialog.getByRole("checkbox", { name: "Start after adding" });
+    await expect(start).toBeEnabled();
+    await start.uncheck();
+    await dialog
+      .getByLabel("Tab name", { exact: true })
+      .fill(ask ? "Claude asks" : "Claude unattended");
+    await dialog
+      .getByRole("button", { name: "Add planned agent", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    const saved = (await s.rpc("snapshot")).sessions.find(
+      (v: any) =>
+        v.projectId === project.id &&
+        v.title === (ask ? "Claude asks" : "Claude unattended"),
+    );
+    expect(saved.cliArgs).toEqual([
+      ...(ask
+        ? ["--permission-mode", "default"]
+        : ["--dangerously-skip-permissions"]),
+      "--model",
+      "sonnet",
+      "--add-dir",
+      "C:\\My Project",
+    ]);
+    expect(saved.state).toBe("stopped");
+  }
+});
 test("one compact field accepts the complete CLI output, fills local chat details, and saves a planned exact resume across reload", async ({
   page,
 }) => {

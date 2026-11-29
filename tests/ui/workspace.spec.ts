@@ -423,13 +423,15 @@ test("project CLI default, instance override, actual message delivery, and same-
     .getByLabel("Executable path", { exact: true })
     .fill(process.execPath);
   await dialog
-    .getByLabel("Arguments (JSON array)", { exact: true })
+    .getByLabel("Arguments", { exact: true })
     .fill(
-      JSON.stringify([
+      [
         resolve("tests/fixtures/interactive-agent.cjs"),
         join(testDir, "ui-submissions.jsonl"),
         "700",
-      ]),
+      ]
+        .map((value) => '"' + value + '"')
+        .join(" "),
     );
   await dialog
     .getByRole("checkbox", { name: "Automatic CLI delivery", exact: false })

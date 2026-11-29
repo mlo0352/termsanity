@@ -44,6 +44,9 @@ jobs:
       - run: npx playwright install chromium
       - name: Install pinned CLI for isolated loopback-only fixtures
         run: npm install --global @openai/codex@0.172.0 opencode-ai@1.19.6 freebuff@0.2.36
+      - name: Cache the Freebuff release binary before isolating its backend
+        run: freebuff --version
+      - run: ./scripts/Initialize-CiFreebuff.ps1
       - name: Build and validate the tagged release
         run: npm run release:build
         env:

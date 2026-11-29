@@ -2107,7 +2107,7 @@ function Dialog(props: DialogProps) {
     ),
     [profile, setProfile] = useState("powershell"),
     [exe, setExe] = useState(""),
-    [args, setArgs] = useState("[]"),
+    [args, setArgs] = useState(""),
     [provider, setProvider] = useState(
       m.type === "new" ? m.provider || "codex" : "codex",
     ),
@@ -2386,21 +2386,11 @@ function Dialog(props: DialogProps) {
       throw new Error(
         "This shell is not available. Open Setup & checks or choose another shell.",
       );
-    function argumentsArray(value: string, label: string) {
-      try {
-        const parsed = JSON.parse(value);
-        if (!Array.isArray(parsed) || parsed.some((x) => typeof x !== "string"))
-          throw new Error();
-        return parsed;
-      } catch {
-        throw new Error(label + " must be a JSON array of strings.");
-      }
-    }
     const customArgs =
       profile === "custom" ||
       profile === "ssh" ||
       (kind === "agent" && provider === "generic")
-        ? argumentsArray(args, "Arguments")
+        ? parseCommandArguments(args)
         : [];
     const resume =
       canResume && resumeExisting ? resumeChoice.nativeId : undefined;
@@ -3014,11 +3004,13 @@ function Dialog(props: DialogProps) {
                   {["custom", "ssh"].includes(profile) &&
                     (kind !== "agent" || provider === "generic") && (
                       <label className="field">
-                        Arguments (JSON array)
+                        Arguments
                         <input
                           value={args}
                           onChange={(e) => setArgs(e.target.value)}
-                          placeholder={'["user@hostname"]'}
+                          placeholder={
+                            profile === "ssh" ? "user@hostname" : "Optional"
+                          }
                         />
                       </label>
                     )}

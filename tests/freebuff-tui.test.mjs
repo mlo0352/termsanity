@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createServer as createHttpsServer } from "node:https";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { requireGuiIsolation } from "./gui-isolation.mjs";
@@ -18,6 +20,11 @@ test(
     const dir = resolve(".test-data", "freebuff-tui-" + randomUUID());
     const config = join(dir, "config");
     await mkdir(config, { recursive: true });
+    const git = spawnSync("git", ["init", dir], {
+      windowsHide: true,
+      encoding: "utf8",
+    });
+    assert.equal(git.status, 0, git.stderr);
     await writeFile(
       join(config, "credentials.json"),
       JSON.stringify({
@@ -31,8 +38,9 @@ test(
     );
     const requests = [];
     let completions = 0;
+    const reply = "FREEBUFF_REPLY_" + randomUUID().replaceAll("-", "");
     const model = "anthropic/claude-sonnet-4.5";
-    const server = createServer(async (req, res) => {
+    const handler = async (req, res) => {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const body = Buffer.concat(chunks).toString();
@@ -57,9 +65,9 @@ test(
               }) +
               "\n\n",
           );
-        send({ role: "assistant", content: "FREEBUFF_TUI_" });
+        send({ role: "assistant", content: reply.slice(0, 15) });
         await new Promise((r) => setTimeout(r, 2000));
-        send({ content: "RESPONSE_OK" });
+        send({ content: reply.slice(15) });
         send({}, "stop");
         res.end("data: [DONE]\n\n");
       } else if (path === "/api/v1/me")
@@ -73,7 +81,7 @@ test(
         json({
           status: "active",
           accessTier: "full",
-          model,
+          model: req.headers["x-freebuff-model"] || model,
           instanceId: "fixture-instance",
           admittedAt: new Date().toISOString(),
           expiresAt: new Date(Date.now() + 3600000).toISOString(),
@@ -95,11 +103,41 @@ test(
       else if (path === "/api/v1/agent-runs")
         json({ runId: "fixture-run-" + requests.length });
       else json({ success: true, credits: 10000, usage: 0 });
-    });
+    };
+    const server = createServer(handler);
+    const certFile = resolve(".test-data/freebuff-tls/cert.pem");
+    const httpsServer = createHttpsServer(
+      {
+        cert: await readFile(certFile),
+        key: await readFile(resolve(".test-data/freebuff-tls/key.pem")),
+      },
+      handler,
+    );
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     t.after(() => {
       server.closeAllConnections();
       server.close();
+      httpsServer.closeAllConnections();
+      httpsServer.close();
+    });
+    const hostsFile = join(
+      process.env.SystemRoot,
+      "System32/drivers/etc/hosts",
+    );
+    const oldHosts = await readFile(hostsFile);
+    t.after(() => writeFile(hostsFile, oldHosts));
+    await writeFile(
+      hostsFile,
+      Buffer.concat([
+        oldHosts,
+        Buffer.from(
+          "\n127.0.0.1 codebuff.com freebuff.com www.codebuff.com www.freebuff.com\n",
+        ),
+      ]),
+    );
+    await new Promise((r, reject) => {
+      httpsServer.once("error", reject);
+      httpsServer.listen(443, "127.0.0.1", r);
     });
     const origin = `http://127.0.0.1:${server.address().port}`;
     const s = await toolingService(t, "freebuff-tui", dir, {
@@ -107,6 +145,8 @@ test(
       NEXT_PUBLIC_CODEBUFF_APP_URL: origin,
       NEXT_PUBLIC_FREEBUFF_APP_URL: origin,
       CODEBUFF_API_KEY: "loopback-only-fixture-token",
+      NODE_EXTRA_CA_CERTS: certFile,
+      SSL_CERT_FILE: certFile,
       DO_NOT_TRACK: "1",
     });
     const project = await s.rpc("project.create", {
@@ -140,7 +180,7 @@ test(
         return state.session.cli?.state === "ready";
       }, 65000);
       const prompt =
-        "Read this two-line prompt.\nReply with FREEBUFF_TUI_RESPONSE_OK without tools.";
+        "Read this two-line prompt.\nConfirm receipt without using tools.";
       task = await s.rpc("task.create", {
         projectId: project.id,
         assigneeId: session.agentId,
@@ -149,9 +189,16 @@ test(
       });
       const done = await until(async () => {
         const state = await snapshot();
-        return state.task?.status === "completed" && state;
+        return (
+          ["completed", "failed", "interrupted"].includes(state.task?.status) &&
+          state
+        );
       }, 50000);
-      assert.match(done.task.result, /FREEBUFF_TUI_RESPONSE_OK/);
+      assert.equal(done.task.status, "completed", done.task.result);
+      assert.ok(
+        done.task.result.includes(reply),
+        "the result contains the response nonce, which never appeared in the prompt",
+      );
       assert.ok(completions >= 1, "the actual TUI requested a response");
       const submissions = requests.filter((v) =>
         v.path.includes("chat/completions"),
@@ -160,7 +207,7 @@ test(
         submissions.some(
           (v) =>
             v.body.includes("Read this two-line prompt.") &&
-            v.body.includes("Reply with FREEBUFF_TUI_RESPONSE_OK"),
+            v.body.includes("Confirm receipt without using tools."),
         ),
         "the TUI submitted both pasted lines",
       );
