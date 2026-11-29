@@ -56,8 +56,11 @@ export class DeliveryRouter {
       actor === "human"
         ? "You"
         : this.store.get<Agent>("agent", actor.replace(/^agent:/, "")).name;
+    const bridgeHint = ["generic", "free-pi"].includes(agent.provider)
+      ? 'Team tools if not listed: PowerShell & $env:TERMSANITY_NODE $env:TERMSANITY_AGENT_BRIDGE whoami; Bash "$TERMSANITY_NODE" "$TERMSANITY_AGENT_BRIDGE" whoami. Use help instead of whoami for JSON arguments.\n'
+      : "";
     const prompt = normalizePrompt(
-      `[TermSanity ${kind} ${resourceId}]\nTo: ${agent.name} (agent_id: ${agent.id})\n${actor === "human" ? "" : "Sender agent_id: " + actor.replace(/^agent:/, "") + "\n"}${agent.role ? "Role: " + agent.role + "\n" : ""}Supervised relay; agent_id persists across chats. ${kind === "task" ? "Use submit_result with this task ID, or return a clear final answer." : "Return a clear answer; the sender can read it with list_messages."}\nFrom: ${from}\n\n${text}`,
+      `[TermSanity ${kind} ${resourceId}]\nTo: ${agent.name} (agent_id: ${agent.id})\n${actor === "human" ? "" : "Sender agent_id: " + actor.replace(/^agent:/, "") + "\n"}${agent.role ? "Role: " + agent.role + "\n" : ""}Supervised relay; agent_id persists across chats. ${kind === "task" ? "Use submit_result with this task ID, or return a clear final answer." : "Return a clear answer; the sender can read it with list_messages."}\n${bridgeHint}From: ${from}\n\n${text}`,
     );
     const delivery: Delivery = {
       id: randomUUID(),

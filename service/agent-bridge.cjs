@@ -5,6 +5,44 @@ const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 async function main() {
   const [command = "whoami", file] = process.argv.slice(2);
+  if (["help", "--help", "-h"].includes(command)) {
+    console.log(
+      JSON.stringify(
+        {
+          usage: "agent-bridge <command> [arguments.json | - for stdin]",
+          commands: {
+            whoami: {},
+            tasks: { project_id: "project UUID" },
+            messages: { project_id: "project UUID" },
+            assign: {
+              project_id: "project UUID",
+              agent_id: "recipient UUID",
+              instructions: "task",
+              idempotency_key: "stable request key",
+            },
+            batch: {
+              project_id: "project UUID",
+              assignments: [
+                { agent_id: "recipient UUID", instructions: "task" },
+              ],
+              idempotency_key: "stable batch key",
+            },
+            send: {
+              project_id: "project UUID",
+              to_agent_id: "recipient UUID",
+              text: "message",
+              idempotency_key: "stable request key",
+            },
+            result: { task_id: "task UUID", summary: "result" },
+          },
+          note: "Call whoami for your identity, project and permitted peers. Use a new key for new work; reuse the same key only when retrying the same request.",
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
   const names = {
     whoami: "whoami",
     team: "whoami",

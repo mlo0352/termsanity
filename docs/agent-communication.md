@@ -52,6 +52,8 @@ On Linux/macOS:
 ```
 
 Commands: `whoami`, `tasks`, `messages`, `assign`, `batch`, `send`, `result`.
+Run `help` for the exact JSON fields. Generic local and Free Pi receiving prompts
+include a short bridge hint, including in a newly opened chat.
 Arguments use the same snake_case fields as MCP. Pass a JSON filename or `-`
 for stdin. Idempotency keys should be stable for retries. Native CLI login,
 consent, advertisements and tool restrictions remain in effect. Global and
