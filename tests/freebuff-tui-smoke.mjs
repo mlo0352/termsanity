@@ -179,6 +179,7 @@ test(
       cliAutomation: true,
     });
     let task;
+    let recoveryProof;
     let passed = false;
     const snapshot = async () => {
       const snap = await s.rpc("snapshot");
@@ -276,13 +277,28 @@ test(
         async () => (await snapshot()).session.cli?.state === "ready",
         30000,
       );
-      const restored = await s.rpc("session.output", { id: session.id });
+      const resumedEpoch = (await snapshot()).session.cli.epoch;
+      const restored = await until(async () => {
+        const frame = JSON.parse(
+          await readFile(
+            join(dir, "hosts", session.id + ".output.json"),
+            "utf8",
+          ),
+        );
+        return (
+          frame.epoch === resumedEpoch &&
+          Number.isInteger(frame.currentStart) &&
+          frame
+        );
+      });
       const terminal = new xterm.Terminal({
         cols: 100,
         rows: 30,
         scrollback: 1000,
       });
-      await new Promise((resolve) => terminal.write(restored.data, resolve));
+      await new Promise((resolve) =>
+        terminal.write(restored.data.slice(restored.currentStart), resolve),
+      );
       const transcript = Array.from(
         { length: terminal.buffer.active.length },
         (_, i) =>
@@ -309,6 +325,13 @@ test(
       console.log(
         "Actual Freebuff exact resume restored the original chat, rejected a newer decoy and submitted no model prompt.",
       );
+      recoveryProof = {
+        originalId,
+        decoyId,
+        renderedFromCurrentEpochOnly: true,
+        restoredOriginalReply: true,
+        modelRequestsOnResume: completions - requestsBeforeResume,
+      };
       passed = true;
     } finally {
       const state = await snapshot();
@@ -322,6 +345,7 @@ test(
             ...state,
             requests,
             completions,
+            recoveryProof,
           },
           null,
           2,

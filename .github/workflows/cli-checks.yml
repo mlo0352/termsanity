@@ -20,7 +20,9 @@ jobs:
       - run: npm run build
         id: build
       - run: npx playwright install chromium
-      - run: npm test
+      - run: node --test --test-concurrency=2 tests/freebuff-resume.test.mjs tests/cli-provider.test.mjs tests/cli-launch.test.mjs tests/resume.test.mjs tests/add-resume.test.mjs
+      - run: node --test tests/freebuff-tui-smoke.mjs
+        if: always() && steps.build.outcome == 'success'
       - run: npx playwright test tests/ui/add-resume.spec.ts tests/ui/freebuff-resume.spec.ts
         if: always() && steps.build.outcome == 'success'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -32,6 +34,9 @@ jobs:
             .test-data/freebuff-tui-*/verification.json
             .test-data/freebuff-tui-*/terminal.json
             .test-data/freebuff-tui-*/hosts/*.log
+            .test-data/freebuff-tui-*/hosts/*.freebuff-process.json
             .test-data/freebuff-tui-*/config/logs/
+            .test-data/delivery-*/controller.log
+            .test-data/delivery-*/hosts/*.log
             test-results/
           retention-days: 7

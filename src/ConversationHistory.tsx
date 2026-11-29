@@ -70,10 +70,10 @@ export default function ConversationHistory({
     };
   }, [session.id, scope, query, offset, tick, session.conversation?.nativeId]);
   useEffect(() => {
-    if (!running) return;
+    if (!running && !preview?.conversation.active) return;
     const timer = setInterval(() => setTick((t) => t + 1), 2500);
     return () => clearInterval(timer);
-  }, [running]);
+  }, [running, preview?.conversation.active]);
   useEffect(() => {
     setPreview(null);
     setPreviewError("");
@@ -93,7 +93,7 @@ export default function ConversationHistory({
     return () => {
       disposed = true;
     };
-  }, [selected, session.id, provider]);
+  }, [selected, session.id, provider, tick, session.state]);
   const items =
     scope === "recorded"
       ? data?.recorded.map((r) => ({

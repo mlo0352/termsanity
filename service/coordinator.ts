@@ -71,6 +71,7 @@ import {
   freebuffPreview,
   freebuffCwd,
   verifyFreebuffResume,
+  freebuffIdentityTracker,
 } from "./freebuff-history";
 import type { ConversationLink } from "../src/conversation-types";
 import { retireUnusedExamples } from "./cleanup";
@@ -472,6 +473,57 @@ export async function runCoordinator(dir: string) {
     };
   }
   const journalVersions = new Map<string, string>();
+  const legacyFreebuff = new Map<
+    string,
+    { signature: string; read: () => string | undefined }
+  >();
+  function syncLegacyFreebuff(sid: string) {
+    const s = store.get<Session>("session", sid),
+      file = join(dir, "hosts", sid + ".json"),
+      cfg = readJSON(file);
+    // New hosts journal their own transitions. Older live hosts can keep running
+    // when a process-correlated owner record has been supplied during recovery.
+    if (
+      cfg?.launch !== "freebuff" ||
+      cfg.identityVersion >= 2 ||
+      !cfg.epoch ||
+      !s.agentId
+    )
+      return;
+    const cwd = freebuffCwd(s.lastCwd || s.cwd, s.cliArgs),
+      signature = cfg.epoch + ":" + cwd;
+    let tracker = legacyFreebuff.get(sid);
+    if (tracker?.signature !== signature) {
+      tracker = {
+        signature,
+        read: freebuffIdentityTracker(
+          cwd,
+          file + ".freebuff-process.json",
+          cfg.epoch,
+        ),
+      };
+      legacyFreebuff.set(sid, tracker);
+    }
+    const nativeId = tracker!.read(),
+      agent = store.get<Agent>("agent", s.agentId);
+    if (
+      !nativeId ||
+      (savedConversation(s, agent) === nativeId &&
+        s.resumeRequest?.state !== "requested")
+    )
+      return;
+    const row = {
+      nativeId,
+      provider: "freebuff",
+      epoch: cfg.epoch,
+      at: new Date().toISOString(),
+      kind: "session",
+      source: "freebuff-process-log",
+      cwd,
+    };
+    identityJournal.append(file, row);
+    rememberConversation(sid, row);
+  }
   function noteConversation(
     s: Session,
     provider: string,
@@ -5285,6 +5337,7 @@ export async function runCoordinator(dir: string) {
     for (const sid of hosts.keys())
       try {
         syncConversationJournal(sid);
+        syncLegacyFreebuff(sid);
       } catch (e) {
         console.error("Conversation journal:", e);
       }

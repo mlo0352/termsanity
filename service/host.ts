@@ -482,7 +482,7 @@ export async function runHost(dir: string, id: string) {
   });
   // Publish the process generation before the CLI can emit an identity hook.
   // Recovery can then attribute a journaled ID even if startup is cut off.
-  config.identityVersion = 1;
+  config.identityVersion = config.launch === "freebuff" ? 2 : 1;
   config.startedAt = new Date().toISOString();
   atomicJSON(file, { ...config, pid: process.pid, epoch, state: "starting" });
   let executable = config.executable,
