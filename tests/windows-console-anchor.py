@@ -22,14 +22,20 @@ if "--child" not in sys.argv:
 else:
     kernel = c.WinDLL("kernel32", use_last_error=True)
     kernel.GetConsoleWindow.restype = c.c_void_p
+    c.windll.user32.GetForegroundWindow.restype = c.c_void_p
+    def console_processes():
+        pids = (c.c_ulong * 64)()
+        count = kernel.GetConsoleProcessList(pids, len(pids))
+        return list(pids[:count])
     assert not kernel.GetConsoleWindow(), "the fixture must start without a console"
+    assert not console_processes(), "the fixture must start unattached"
     before = c.windll.user32.GetForegroundWindow()
     spec = importlib.util.spec_from_file_location("console_anchor", Path(__file__).parent.parent / "scripts/windows_console_anchor.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     created = module.ensure_headless_console()
-    anchor = kernel.GetConsoleWindow()
-    assert anchor
+    anchor_processes = console_processes()
+    assert created and os.getpid() in anchor_processes, (created, anchor_processes)
     assert not module.ensure_headless_console(), "a second call must retain the existing attachment"
     assert not kernel.AllocConsole(), "pywinpty must find an existing console rather than allocate a visible one"
     from winpty import PtyProcess
@@ -49,7 +55,7 @@ else:
     proc.write("echo CONSOLE_ANCHOR_OK\r\n")
     try:
         assert finished.wait(15), "the real pseudoterminal must retain input/output"
-        assert kernel.GetConsoleWindow() == anchor
+        assert os.getpid() in console_processes()
         assert c.windll.user32.GetForegroundWindow() == before, "worker startup must preserve foreground focus"
     finally:
         proc.close(force=True)
