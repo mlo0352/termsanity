@@ -2174,6 +2174,15 @@ function Dialog(props: DialogProps) {
     [moveRestart, setMoveRestart] = useState(true),
     [movePosition, setMovePosition] = useState("end");
   const idempotency = useRef(uid());
+  const [localProfileId, setLocalProfileId] = useState("");
+  const [localProfiles, setLocalProfiles] = useState<
+    { id: string; name: string }[]
+  >([]);
+  useEffect(() => {
+    void rpc<{ id: string; name: string }[]>("agent.localProfiles", {})
+      .then(setLocalProfiles)
+      .catch(() => {});
+  }, []);
   const [profiles, setProfiles] = useState<ShellProfile[]>([]),
     [setup, setSetup] = useState<SetupReport | null>(null),
     [launchNow, setLaunchNow] = useState(true);
@@ -2188,9 +2197,13 @@ function Dialog(props: DialogProps) {
   const resumeEdits = useRef({ name: false, root: false });
   const launchPreference = useRef<boolean | undefined>(undefined);
   const initialRoot = useRef(root);
-  const canResume = kind === "agent" && resumeProviders.includes(provider);
+  const canResume =
+    kind === "agent" &&
+    (resumeProviders.includes(provider) || !!localProfileId);
   const resumeChoice =
-    canResume && resumeExisting ? parseResumeInput(provider, resumeText) : {};
+    canResume && resumeExisting
+      ? parseResumeInput(localProfileId ? "free-pi" : provider, resumeText)
+      : {};
   const resumeError = resumeTouched ? resumeChoice.error : undefined;
   const matchedTitle =
     resumeMatch?.nativeId === resumeChoice.nativeId
@@ -2207,6 +2220,9 @@ function Dialog(props: DialogProps) {
     }
   }
   function changeProvider(next: string, resetResume = true) {
+    const local = next.startsWith("local:") ? next.slice(6) : "";
+    setLocalProfileId(local);
+    if (local) next = "generic";
     setProvider(next);
     setCliArgs("");
     setUnattended(true);
@@ -2215,10 +2231,13 @@ function Dialog(props: DialogProps) {
     if (resetResume) toggleResume(false);
   }
   function updateResume(value: string, pasted = false) {
-    const parsed = parseResumeInput(provider, value);
+    const parsed = parseResumeInput(
+      localProfileId ? "free-pi" : provider,
+      value,
+    );
     setResumeTouched(pasted);
     if (parsed.nativeId) {
-      if (parsed.provider && parsed.provider !== provider)
+      if (!localProfileId && parsed.provider && parsed.provider !== provider)
         changeProvider(parsed.provider, false);
       setResumeText(parsed.nativeId);
     } else setResumeText(value);
@@ -2470,6 +2489,8 @@ function Dialog(props: DialogProps) {
       args: customArgs,
       recovery: kind === "agent" ? "prompt" : "relaunch",
       provider: kind === "agent" ? provider : undefined,
+      localProfileId:
+        kind === "agent" && localProfileId ? localProfileId : undefined,
       adapter: kind === "agent" ? adapter : undefined,
       cliAutomation: kind === "agent" ? cliAutomation : undefined,
       cliArgs:
@@ -2877,13 +2898,23 @@ function Dialog(props: DialogProps) {
                         Provider
                         <select
                           aria-label="Provider"
-                          value={provider}
+                          value={
+                            localProfileId
+                              ? "local:" + localProfileId
+                              : provider
+                          }
                           onChange={(e) => changeProvider(e.target.value)}
                         >
                           <option value="codex">Codex</option>
                           <option value="claude">Claude Code</option>
                           <option value="opencode">opencode</option>
                           <option value="freebuff">Freebuff</option>
+                          <option value="free-pi">Free Pi</option>
+                          {localProfiles.map((p) => (
+                            <option key={p.id} value={"local:" + p.id}>
+                              {p.name} · local
+                            </option>
+                          ))}
                           <option value="generic">Generic CLI</option>
                         </select>
                       </label>
@@ -3028,6 +3059,7 @@ function Dialog(props: DialogProps) {
                     </label>
                   )}
                   {profile === "custom" &&
+                    !localProfileId &&
                     (kind !== "agent" || provider === "generic") && (
                       <label className="field">
                         Executable path
@@ -3039,6 +3071,7 @@ function Dialog(props: DialogProps) {
                       </label>
                     )}
                   {["custom", "ssh"].includes(profile) &&
+                    !localProfileId &&
                     (kind !== "agent" || provider === "generic") && (
                       <label className="field">
                         Arguments

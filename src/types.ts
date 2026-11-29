@@ -190,12 +190,15 @@ export type Session = {
     detail: string;
     version?: string;
     connectedAt?: string;
+    lastCall?: { name: string; at: string };
   };
   cliArgs?: string[];
   terminalFontSize?: number | null;
   compactTerminal?: boolean;
   activity?: CliActivity;
-  launch?: "codex" | "claude" | "opencode" | "freebuff" | "generic";
+  launch?: "codex" | "claude" | "opencode" | "freebuff" | "free-pi" | "generic";
+  localProfileId?: string;
+  newConversation?: { previousId?: string; at: string };
   cli?: CliStatus;
   id: string;
   projectId: string;
@@ -217,7 +220,8 @@ export type Session = {
   exitCode?: number;
 };
 export type CliActivity = {
-  provider?: "codex" | "claude" | "opencode" | "freebuff" | "generic";
+  provider?:
+    "codex" | "claude" | "opencode" | "freebuff" | "free-pi" | "generic";
   state: "working" | "idle" | "attention" | "unknown";
   detail: string;
   observedAt: string;
@@ -253,7 +257,8 @@ export type Agent = {
   id: string;
   projectId: string;
   name: string;
-  provider: "codex" | "claude" | "opencode" | "freebuff" | "generic";
+  provider:
+    "codex" | "claude" | "opencode" | "freebuff" | "free-pi" | "generic";
   terminalId: string;
   role: string;
   mode: "human_takeover" | "orchestrated" | "paused" | "read_only";

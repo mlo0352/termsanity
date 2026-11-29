@@ -40,7 +40,16 @@ export function conversationOptions(args: string[]) {
       if (args[i + 1] && !args[i + 1].startsWith("-")) i++;
       continue;
     }
-    if (["--last", "--all", "--continue", "-r", "--fork-session"].includes(arg))
+    if (
+      [
+        "--last",
+        "--all",
+        "--continue",
+        "--new",
+        "-r",
+        "--fork-session",
+      ].includes(arg)
+    )
       continue;
     if (!arg.startsWith("-")) continue;
     result.push(arg);
@@ -84,6 +93,7 @@ export function exactResumeArgs(
   if (provider === "claude") return [...options, "--resume", nativeId];
   if (provider === "opencode") return [...options, "--session", nativeId];
   if (provider === "freebuff") return [...options, "--continue", nativeId];
+  if (provider === "free-pi") return [...options, "--session", nativeId];
   throw new Error(
     "Exact resume is not verified for this provider. Open its saved conversation explicitly; a fresh chat was not started.",
   );

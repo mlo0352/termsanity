@@ -41,6 +41,8 @@ import type {
 import AgentInbox from "./AgentInbox";
 import InputRecovery from "./InputRecovery";
 import ConversationHistory from "./ConversationHistory";
+import ConversationTabs from "./ConversationTabs";
+import AgentTeam from "./AgentTeam";
 import { PROVIDER_LABELS } from "./cli-defaults";
 import PromptQueue from "./PromptQueue";
 import type { sessionActivity } from "./activity";
@@ -137,6 +139,7 @@ export default function TerminalView({
   const [linkMenu, setLinkMenu] = useState<LinkMenu | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [teamOpen, setTeamOpen] = useState(false);
   const savedId = agent?.nativeSessionId || s.conversation?.nativeId;
   const previousConversation = !!(
     savedId ||
@@ -662,6 +665,15 @@ export default function TerminalView({
           </button>
         </div>
       )}
+      {agent && (
+        <ConversationTabs
+          session={s}
+          agent={agent}
+          history={() => setHistoryOpen(true)}
+          refresh={refresh}
+          notify={notify}
+        />
+      )}
       {s.recoveryNotice && !s.recoveryNotice.acknowledgedAt && (
         <div className="recovery-banner conversation-warning" role="alert">
           <AlertTriangle size={15} />
@@ -771,6 +783,12 @@ export default function TerminalView({
                     : "Tools: setup error"}
             </button>
           )}
+          <button
+            onClick={() => setTeamOpen(true)}
+            title="Identity, connections and verified tool use"
+          >
+            Team
+          </button>
           <button
             role="switch"
             aria-label="Automatic CLI delivery"
@@ -972,6 +990,13 @@ export default function TerminalView({
           provider={agent.provider}
           close={() => setHistoryOpen(false)}
           refresh={refresh}
+          notify={notify}
+        />
+      )}
+      {teamOpen && agent && (
+        <AgentTeam
+          id={agent.id}
+          close={() => setTeamOpen(false)}
           notify={notify}
         />
       )}

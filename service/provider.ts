@@ -112,6 +112,13 @@ export function freebuffCommand(): { command: string; args: string[] } {
     "Freebuff is not installed. Install it with npm install -g freebuff, then try again.",
   );
 }
+export function freePiCommand(): { command: string; args: string[] } {
+  const launcher = inNpmModules(join("free-pi-cli", "dist", "index.js"));
+  if (launcher) return { command: process.execPath, args: [launcher] };
+  throw new Error(
+    "free-pi-cli is not installed. Install it with npm install -g free-pi-cli, then sign in from its terminal.",
+  );
+}
 export function claudeCommand(): { command: string; args: string[] } {
   const native = join(
     process.env.USERPROFILE || "",

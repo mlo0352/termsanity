@@ -33,7 +33,13 @@ const kinds = [
   "test",
   "diagnostics",
 ] as const;
-const providers = ["codex", "claude", "opencode", "freebuff"] as const;
+const providers = [
+  "codex",
+  "claude",
+  "opencode",
+  "freebuff",
+  "free-pi",
+] as const;
 const tab = z
   .object({
     kind: z.enum(kinds),

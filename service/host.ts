@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
@@ -18,7 +18,7 @@ import { windowsPty } from "./terminal-platform";
 import { freebuffCwd, freebuffIdentityTracker } from "./freebuff-history";
 
 /** Providers whose completion is inferred from the screen, with no hook to call. */
-const SCREEN_ONLY = ["generic", "opencode", "freebuff"];
+const SCREEN_ONLY = ["generic", "opencode", "freebuff", "free-pi"];
 /**
  * Quiet time the screen needs before a finished turn is believed. It must stay
  * below the watchdog, which would otherwise call a completed turn a timeout.
@@ -363,6 +363,28 @@ export async function runHost(dir: string, id: string) {
     res.setHeader("Cache-Control", "no-store");
     try {
       const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (url.pathname === "/chat/new" && req.method === "POST") {
+        analyze();
+        if (
+          automation ||
+          active ||
+          status.state !== "ready" ||
+          exitCode !== undefined
+        )
+          throw new Error(
+            "Switch to Manual CLI and finish or clear the current input before starting a chat",
+          );
+        if (
+          !config.localProfile &&
+          !["codex", "claude", "free-pi"].includes(config.launch)
+        )
+          throw new Error(
+            "Starting a chat in this running provider has not been verified",
+          );
+        term.write(config.launch === "claude" ? "/clear\r" : "/new\r");
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
       if (url.pathname === "/delivery") {
         const receipt = receipts[url.searchParams.get("id") || ""];
         res
@@ -522,6 +544,18 @@ export async function runHost(dir: string, id: string) {
         COLORTERM: "truecolor",
         TERMSANITY_HOST_FILE: file,
         TERMSANITY_CLI_EPOCH: epoch,
+        TERMSANITY_NODE: process.execPath,
+        TERMSANITY_AGENT_BRIDGE: join(
+          dirname(process.argv[1]),
+          "agent-bridge.cjs",
+        ),
+        ...(config.agentIdentity
+          ? {
+              TERMSANITY_AGENT_ID: config.agentIdentity.id,
+              TERMSANITY_AGENT_NAME: config.agentIdentity.name,
+              TERMSANITY_PROJECT_ID: config.agentIdentity.projectId,
+            }
+          : {}),
         ...(config.mcp
           ? {
               TERMSANITY_MCP_URL: config.mcp.url,

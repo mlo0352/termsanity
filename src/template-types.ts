@@ -2,7 +2,7 @@ import type { PaneKind } from "./types";
 export type TemplateTab = {
   kind: PaneKind;
   label?: string;
-  provider?: "codex" | "claude" | "opencode" | "freebuff";
+  provider?: "codex" | "claude" | "opencode" | "freebuff" | "free-pi";
   shell?: "powershell" | "cmd";
   browser?: "chrome" | "edge";
 };

@@ -1,13 +1,19 @@
 const uuid = "[a-f\\d]{8}-(?:[a-f\\d]{4}-){3}[a-f\\d]{12}";
 const uuidPattern = new RegExp("^" + uuid + "$", "i");
-export const resumeProviders = ["codex", "claude", "opencode", "freebuff"];
+export const resumeProviders = [
+  "codex",
+  "claude",
+  "opencode",
+  "freebuff",
+  "free-pi",
+];
 export function validConversationId(
   provider: string,
   id: unknown,
 ): id is string {
   return (
     typeof id === "string" &&
-    (provider === "codex" || provider === "claude"
+    (provider === "codex" || provider === "claude" || provider === "free-pi"
       ? uuidPattern.test(id)
       : provider === "freebuff"
         ? /^[a-z\d][\w.-]{0,159}$/i.test(id)
@@ -40,6 +46,7 @@ export function parseResumeInput(provider: string, input: string): ResumeInput {
   for (const [source, command, flag, id] of [
     ["codex", "(?:codex(?:\\.(?:exe|cmd|ps1))?|@openai/codex)", "resume", uuid],
     ["claude", "claude(?:\\.(?:exe|cmd|ps1))?", "--resume", uuid],
+    ["free-pi", "free-pi-cli(?:\\.(?:exe|cmd|ps1))?", "--session", uuid],
     [
       "opencode",
       "opencode(?:\\.(?:exe|cmd|ps1))?",

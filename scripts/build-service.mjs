@@ -24,6 +24,12 @@ await writeFile(ptyAgent, hidePtyHelper(await readFile(ptyAgent, "utf8")));
 // Preserve the runtime's embedded third-party license text alongside the binary.
 await copyFile("docs/NODE-LICENSE.txt", "runtime/NODE-LICENSE.txt");
 await copyFile("service/cli-hook.cjs", "runtime/cli-hook.cjs");
+await copyFile("service/agent-bridge.cjs", "runtime/agent-bridge.cjs");
+await copyFile("service/jsonl-agent.cjs", "runtime/jsonl-agent.cjs");
+await copyFile(
+  "service/pi-session-observer.cjs",
+  "runtime/pi-session-observer.cjs",
+);
 await copyFile("service/identity-journal.cjs", "runtime/identity-journal.cjs");
 await copyFile(
   "service/freebuff-launcher.cjs",

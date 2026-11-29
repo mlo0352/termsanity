@@ -7,6 +7,7 @@ import {
   freebuffCommand,
   opencodeCommand,
   claudeCommand,
+  freePiCommand,
 } from "./provider";
 import { CODEX_DEFAULT_ARGS, providerDefaultArgs } from "../src/cli-defaults";
 import { freebuffCwd, verifyFreebuffResume } from "./freebuff-history";
@@ -77,6 +78,47 @@ export function cliLaunch(
   probe: Probe = probeCli,
 ): CliLaunch {
   const hook = join(dirname(process.argv[1]), "cli-hook.cjs");
+  if (config.localProfile) {
+    return {
+      command: process.execPath,
+      args: [
+        join(dirname(process.argv[1]), "jsonl-agent.cjs"),
+        hostFile,
+        epoch,
+      ],
+      tools: {
+        state: "configured",
+        detail:
+          "Agent-scoped command bridge available. The agent must call whoami from its shell to verify access.",
+      },
+    };
+  }
+  if (config.launch === "free-pi") {
+    const cli = freePiCommand();
+    const args: string[] = config.cliArgs || [];
+    if (args.some((a) => a === "--continue" || a === "--resume"))
+      throw new Error(
+        "Choose an exact Free Pi conversation ID instead of a recent-chat picker",
+      );
+    return {
+      command: cli.command,
+      args: [
+        "--require",
+        join(dirname(process.argv[1]), "pi-session-observer.cjs"),
+        ...cli.args,
+        ...args,
+        ...(argumentConversationId("free-pi", args) || args.includes("--new")
+          ? []
+          : ["--new"]),
+      ],
+      env: { FREEPI_NO_AUTO_UPDATE: "1" },
+      tools: {
+        state: "configured",
+        detail:
+          "Agent-scoped shell bridge available; native global/project MCP settings are unchanged. Give this agent the connection brief to use its tools.",
+      },
+    };
+  }
   if (config.launch === "codex") {
     const cliArgs: string[] = config.cliArgs ?? CODEX_DEFAULT_ARGS;
     const cli = codexCommand();

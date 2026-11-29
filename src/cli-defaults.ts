@@ -3,6 +3,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   claude: "Claude Code",
   opencode: "opencode",
   freebuff: "Freebuff",
+  "free-pi": "Free Pi",
   generic: "agent CLI",
 };
 export const CODEX_DEFAULT_ARGS = [
@@ -33,6 +34,7 @@ export function providerDefaultArgs(
           "--sandbox",
           "workspace-write",
         ];
+  if (provider === "free-pi") return ["--new"];
   return [];
 }
 

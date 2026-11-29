@@ -16,8 +16,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install chromium
-      - run: node --test tests/socket-output.test.mjs tests/terminal-connection.test.mjs tests/pty-helper.test.mjs tests/api.test.mjs
-      - run: npx playwright test tests/ui/terminal-space.spec.ts
+      - run: node --test tests/socket-output.test.mjs tests/terminal-connection.test.mjs tests/pty-helper.test.mjs tests/api.test.mjs tests/agent-team.test.mjs tests/agent-bridge.test.mjs
+      - run: npx playwright test tests/ui/terminal-space.spec.ts tests/ui/agent-team.spec.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: checked-socket-output

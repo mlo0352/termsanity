@@ -33,6 +33,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot, Project, Event, ChatNote } from "./types";
 import ChangeSummary from "./ChangeSummary";
+import AgentTeam from "./AgentTeam";
 import { relatedProjects } from "./project-tree";
 import { registerPendingEdit } from "./pending-edits";
 type Common = {
@@ -803,6 +804,7 @@ export function NotesPane({
   );
 }
 export function GraphPane({ data, project, notify }: Common) {
+  const [inspected, setInspected] = useState("");
   const endpoints = [
     ...data.agents
       .filter((a) => relatedProjects(data.projects, project.id, a.projectId))
@@ -883,7 +885,10 @@ export function GraphPane({ data, project, notify }: Common) {
   return (
     <div className="graph-pane">
       <div className="subtle-bar">
-        <span>Drag between handles to grant a directed connection</span>
+        <span>
+          Drag between handles to connect · Click an agent to inspect its tools
+          and routing ID
+        </span>
         <span>{edges.length} links</span>
       </div>
       <div className="graph-canvas">
@@ -917,6 +922,9 @@ export function GraphPane({ data, project, notify }: Common) {
             setCaps(["observe", "message"]);
           }}
           onEdgeClick={(_, e) => setSelected(e.id)}
+          onNodeClick={(_, n) => {
+            if (data.agents.some((a) => a.id === n.id)) setInspected(n.id);
+          }}
           fitView
           minZoom={0.2}
         >
@@ -1001,6 +1009,13 @@ export function GraphPane({ data, project, notify }: Common) {
         Connections grant one-way permissions. Replies do not grant access in
         reverse.
       </div>
+      {inspected && (
+        <AgentTeam
+          id={inspected}
+          close={() => setInspected("")}
+          notify={notify}
+        />
+      )}
     </div>
   );
 }
