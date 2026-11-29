@@ -78,6 +78,11 @@ import PaneDestinationPicker from "./PaneDestinationPicker";
 import brandMark from "../app-icon.svg";
 import { connect, onMessage, rpc, openExternal } from "./api";
 import TerminalView from "./TerminalView";
+import {
+  beginTabDrag,
+  takeTabDrag,
+  suppressTabClick,
+} from "./tab-pointer-drag";
 import { sessionActivity } from "./activity";
 import {
   providerDefaultArgs,
@@ -787,6 +792,13 @@ export default function App() {
         className={"pane-group " + (focusGroup?.id === g.id ? "focused" : "")}
         data-testid="pane-group"
         onPointerDown={() => setFocused(g.id)}
+        onPointerUp={(e) => {
+          const tab = takeTabDrag();
+          if (tab) {
+            e.stopPropagation();
+            changeLayout((node) => moveTab(node, tab.tabId, g.id));
+          }
+        }}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes("application/termsanity-tab")) {
             e.preventDefault();
@@ -933,7 +945,18 @@ export default function App() {
                 role="tab"
                 aria-selected={tab.id === g.active}
                 tabIndex={tab.id === g.active ? 0 : -1}
-                draggable
+                draggable={!isTauri()}
+                data-tab-target={tab.id}
+                onPointerDown={(e) =>
+                  beginTabDrag(e, { tabId: tab.id, projectId: project!.id })
+                }
+                onPointerUp={(e) => {
+                  const moved = takeTabDrag();
+                  if (moved) {
+                    e.stopPropagation();
+                    changeLayout((node) => moveTab(node, moved.tabId, g.id, i));
+                  }
+                }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(
                     "application/termsanity-tab",
@@ -949,7 +972,9 @@ export default function App() {
                     moveTab(node, dragTabId(e.dataTransfer), g.id, i),
                   );
                 }}
-                onClick={() => activate(g.id, tab.id)}
+                onClick={() => {
+                  if (!suppressTabClick()) activate(g.id, tab.id);
+                }}
                 onDoubleClick={() =>
                   setModal({ type: "rename", tab, groupId: g.id })
                 }

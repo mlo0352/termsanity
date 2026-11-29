@@ -81,6 +81,7 @@ export async function connect() {
     const timer = setTimeout(() => {
       if (current === socket) current.close();
     }, 8000);
+    let stableTimer: ReturnType<typeof setTimeout> | undefined;
     current.onopen = () => {
       if (current === socket)
         current.send(JSON.stringify({ type: "auth", token: c.token }));
@@ -104,7 +105,9 @@ export async function connect() {
       }
       if (m.type === "ready") {
         clearTimeout(timer);
-        delay = 500;
+        stableTimer = setTimeout(() => {
+          if (current === socket) delay = 500;
+        }, 10000);
         topics.forEach((_, id) => send({ type: "subscribe", id }));
         emit({ type: "connection", connected: true });
       }
@@ -112,6 +115,7 @@ export async function connect() {
     };
     current.onclose = () => {
       clearTimeout(timer);
+      clearTimeout(stableTimer);
       if (current !== socket || attempt !== generation) return;
       socket = undefined;
       retry();

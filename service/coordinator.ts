@@ -2826,6 +2826,8 @@ export async function runCoordinator(dir: string) {
             restarted: z.literal(false).optional(),
             moveNotice: z.literal("").optional(),
             conversationNotice: z.literal("").optional(),
+            terminalFontSize: z.number().min(8).max(22).nullable().optional(),
+            compactTerminal: z.boolean().optional(),
           })
           .parse(p);
         const s = { ...store.get("session", v.id), ...v };

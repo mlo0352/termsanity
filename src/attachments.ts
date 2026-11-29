@@ -5,7 +5,7 @@ import type { Attachment } from "./types";
 /** Absolute path Tauri exposes for a dropped file, when it exposes one. */
 export function pathOf(file: File) {
   const candidate = (file as any).path || (file as any).webkitRelativePath;
-  return typeof candidate === "string" && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(candidate)
+  return typeof candidate === "string" && /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(candidate)
     ? candidate
     : "";
 }

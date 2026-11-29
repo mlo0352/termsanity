@@ -166,7 +166,12 @@ export type Session = {
   conversationCount?: number;
   conversationNotice?: string;
   identityWarning?: string;
-  conversation?: { nativeId: string; provider: string; verifiedAt?: string; selectedAt?: string };
+  conversation?: {
+    nativeId: string;
+    provider: string;
+    verifiedAt?: string;
+    selectedAt?: string;
+  };
   resumeRequest?: {
     nativeId: string;
     at: string;
@@ -187,6 +192,8 @@ export type Session = {
     connectedAt?: string;
   };
   cliArgs?: string[];
+  terminalFontSize?: number | null;
+  compactTerminal?: boolean;
   activity?: CliActivity;
   launch?: "codex" | "claude" | "opencode" | "freebuff" | "generic";
   cli?: CliStatus;
@@ -222,7 +229,13 @@ export type PromptBackup = {
   sessionId: string;
   text: string;
   kind: "queued" | "submitted" | "draft";
-  status: "queued" | "submitted" | "sent" | "completed" | "needs-review" | "dismissed";
+  status:
+    | "queued"
+    | "submitted"
+    | "sent"
+    | "completed"
+    | "needs-review"
+    | "dismissed";
   createdAt: string;
   detail?: string;
   textUncertain?: boolean;
@@ -436,7 +449,15 @@ export type Snapshot = {
   promptBackups: PromptBackup[];
   composerDrafts: ComposerDraft[];
   notes?: { id: string; projectId: string; text: string }[];
-  workspaceMoves?: { id: string; projectId: string; fromProject: string; source: string; destination: string; phase: string; error?: string }[];
+  workspaceMoves?: {
+    id: string;
+    projectId: string;
+    fromProject: string;
+    source: string;
+    destination: string;
+    phase: string;
+    error?: string;
+  }[];
   deliveries: Delivery[];
   messages: AgentMessage[];
   savedLayouts: SavedLayout[];

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useNativePathDrop } from "./native-path-drop";
+import { quotePath } from "./attachments";
 import {
   ArrowUpRight,
   Send,
@@ -214,10 +216,19 @@ export function LogsPane({
   );
 }
 export function ChatPane({ data, project, notify, handoff }: Common) {
+  const dropScope = useRef<HTMLDivElement>(null);
   const [text, setText] = useState(""),
     [source, setSource] = useState("User-authored note"),
     [url, setUrl] = useState(""),
     [refs, setRefs] = useState(false);
+  useNativePathDrop(dropScope, (paths) =>
+    setText(
+      (current) =>
+        current +
+        (current && !/\s$/.test(current) ? " " : "") +
+        paths.map(quotePath).join(" "),
+    ),
+  );
   const notes = data.chats.filter((n) => n.projectId === project.id);
   async function add() {
     if (!text.trim()) return;
@@ -235,7 +246,7 @@ export function ChatPane({ data, project, notify, handoff }: Common) {
     }
   }
   return (
-    <div className="chat-pane">
+    <div className="chat-pane" ref={dropScope}>
       <div className="subtle-bar">
         <span>
           <span className="dot green" /> Local planning space

@@ -380,7 +380,6 @@ async fn new_window(
     .inner_size(1000.0, 720.0)
     .min_inner_size(800.0, 580.0)
     .decorations(false)
-    .disable_drag_drop_handler()
     .build()
     .map_err(|e| e.to_string())?;
     Ok(())

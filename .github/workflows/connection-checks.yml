@@ -14,7 +14,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --test tests/socket-output.test.mjs
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: node --test tests/socket-output.test.mjs tests/terminal-connection.test.mjs
+      - run: npx playwright test tests/ui/terminal-space.spec.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: checked-socket-output

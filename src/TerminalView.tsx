@@ -24,6 +24,9 @@ import {
   AlertTriangle,
   FolderOpen,
   History,
+  Minus,
+  Plus,
+  Minimize2,
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { onMessage, openExternal, rpc, send, subscribe } from "./api";
@@ -41,6 +44,8 @@ import ConversationHistory from "./ConversationHistory";
 import { PROVIDER_LABELS } from "./cli-defaults";
 import PromptQueue from "./PromptQueue";
 import type { sessionActivity } from "./activity";
+import { useNativePathDrop } from "./native-path-drop";
+import { quotePath } from "./attachments";
 /** Light mode needs its own palette; the dark defaults are unreadable on white. */
 const PALETTES = {
   dark: {
@@ -83,7 +88,7 @@ export default function TerminalView({
   draft,
   nativeDraft,
   outbox,
-  fontSize,
+  fontSize: workspaceFontSize,
   shellTheme,
   onZoom,
   refresh,
@@ -106,6 +111,13 @@ export default function TerminalView({
   active: boolean;
   notify: (s: string) => void;
 }) {
+  const fontSize = s.terminalFontSize ?? workspaceFontSize;
+  const workspaceSize = useRef(workspaceFontSize);
+  workspaceSize.current = workspaceFontSize;
+  const view = useRef<HTMLDivElement>(null);
+  useNativePathDrop(view, (paths) => {
+    if (!agent) termRef.current?.paste(paths.map(quotePath).join(" "));
+  });
   const container = useRef<HTMLDivElement>(null),
     termRef = useRef<Terminal>(null),
     searchRef = useRef<SearchAddon>(null);
@@ -124,6 +136,7 @@ export default function TerminalView({
     [identityNote, setIdentityNote] = useState("");
   const [linkMenu, setLinkMenu] = useState<LinkMenu | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const savedId = agent?.nativeSessionId || s.conversation?.nativeId;
   const previousConversation = !!(
     savedId ||
@@ -133,6 +146,15 @@ export default function TerminalView({
   );
   const live = useRef(s);
   live.current = s;
+  function resizeText(next: number | null) {
+    const size = next ?? workspaceSize.current;
+    fontPending.current = { size, at: Date.now() };
+    if (termRef.current) termRef.current.options.fontSize = size;
+    sizingRef.current?.fitNow();
+    void rpc("session.update", { id: s.id, terminalFontSize: next }).catch(
+      (e) => notify(e.message),
+    );
+  }
   const needsId =
     !!agent && previousConversation && agent.provider !== "generic" && !savedId;
   const launchBlocked =
@@ -321,7 +343,8 @@ export default function TerminalView({
               : 0;
         if (e.code === "Digit0" || e.code === "Numpad0") {
           fontPending.current = { size: 12.5, at: Date.now() };
-          onZoom(12.5);
+          if (live.current.terminalFontSize != null) resizeText(null);
+          else onZoom(12.5);
           return false;
         }
         if (step) {
@@ -333,7 +356,8 @@ export default function TerminalView({
             term.options.fontSize = next;
             sizing.fitNow();
             fontPending.current = { size: next, at: Date.now() };
-            onZoom(next);
+            if (live.current.terminalFontSize != null) resizeText(next);
+            else onZoom(next);
           }
           return false;
         }
@@ -446,7 +470,12 @@ export default function TerminalView({
     }
   }
   return (
-    <div className="terminal-view">
+    <div
+      ref={view}
+      className={
+        "terminal-view" + (s.compactTerminal ? " compact-terminal" : "")
+      }
+    >
       {linkMenu && (
         <TerminalLinkMenu
           link={linkMenu}
@@ -501,6 +530,60 @@ export default function TerminalView({
             </span>
           </button>
         )}
+        <div
+          className="terminal-text-size"
+          role="group"
+          aria-label="Terminal text size"
+        >
+          <button
+            aria-label="Smaller terminal text"
+            title="Smaller text in this terminal"
+            onClick={() =>
+              resizeText(
+                Math.max(
+                  8,
+                  (termRef.current?.options.fontSize ?? fontSize) - 0.5,
+                ),
+              )
+            }
+          >
+            <Minus size={12} />
+          </button>
+          <button
+            aria-label="Reset terminal text size"
+            title="Use workspace text size"
+            onClick={() => resizeText(null)}
+          >
+            {fontSize}
+          </button>
+          <button
+            aria-label="Larger terminal text"
+            title="Larger text in this terminal"
+            onClick={() =>
+              resizeText(
+                Math.min(
+                  22,
+                  (termRef.current?.options.fontSize ?? fontSize) + 0.5,
+                ),
+              )
+            }
+          >
+            <Plus size={12} />
+          </button>
+        </div>
+        <button
+          aria-label="Compact terminal"
+          title="Compact controls in this terminal"
+          aria-pressed={!!s.compactTerminal}
+          onClick={() =>
+            void rpc("session.update", {
+              id: s.id,
+              compactTerminal: !s.compactTerminal,
+            }).catch((e) => notify(e.message))
+          }
+        >
+          <Minimize2 size={13} />
+        </button>
         <button
           title="Find in terminal (Ctrl+Shift+F while focused)"
           aria-label="Find in terminal"
@@ -664,9 +747,12 @@ export default function TerminalView({
                     : ""}
           </span>
           {s.tools && (
-            <span
+            <button
               className={"tools-state " + s.tools.state}
               title={s.tools.detail}
+              aria-label="Workspace tools details"
+              aria-expanded={toolsOpen}
+              onClick={() => setToolsOpen(!toolsOpen)}
             >
               {s.tools.state === "connected"
                 ? "Tools: connected"
@@ -675,7 +761,7 @@ export default function TerminalView({
                   : s.tools.state === "unsupported"
                     ? "Tools: unavailable"
                     : "Tools: setup error"}
-            </span>
+            </button>
           )}
           <button
             role="switch"
@@ -701,7 +787,7 @@ export default function TerminalView({
           )}
         </div>
       )}
-      {s.tools && ["unsupported", "error"].includes(s.tools.state) && (
+      {toolsOpen && s.tools && (
         <div className="agent-tools-detail" role="status">
           {s.tools.detail}
         </div>

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { takeTabDrag } from "./tab-pointer-drag";
 import {
   ChevronRight,
   Copy,
@@ -166,6 +167,13 @@ export default function ProjectSidebar({
         <div
           className={`project-row ${p.id === selected.id ? "active" : ""} ${drop === p.id ? "drop-target" : ""}`}
           data-project-id={p.id}
+          onPointerUp={(e) => {
+            const tab = takeTabDrag();
+            if (tab) {
+              e.stopPropagation();
+              moveDrop(tab.projectId, tab.tabId, p.id);
+            }
+          }}
           style={{ paddingLeft: depth * 14 }}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("application/termsanity-tab")) {

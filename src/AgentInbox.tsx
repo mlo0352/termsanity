@@ -8,12 +8,10 @@ import type {
   Session,
   ComposerDraft,
 } from "./types";
-import {
-  attachmentForFile,
-  insertText,
-  useFileDrop,
-} from "./attachments";
+import { attachmentForFile, insertText, useFileDrop } from "./attachments";
 import ChangeSummary from "./ChangeSummary";
+import { useNativePathDrop } from "./native-path-drop";
+import { quotePath } from "./attachments";
 
 export function deliveryLabel(d: Delivery) {
   return {
@@ -30,9 +28,7 @@ export function deliveryLabel(d: Delivery) {
 function withFiles(text: string, files: Attachment[]) {
   if (!files.length) return text;
   return (
-    text +
-    "\n\nAttached files:\n" +
-    files.map((f) => "- " + f.path).join("\n")
+    text + "\n\nAttached files:\n" + files.map((f) => "- " + f.path).join("\n")
   );
 }
 
@@ -70,6 +66,24 @@ export default function AgentInbox({
   const key = useRef(initial.current?.requestId || crypto.randomUUID());
   const saving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const area = useRef<HTMLTextAreaElement>(null);
+  const dropScope = useRef<HTMLDivElement>(null);
+  useNativePathDrop(
+    dropScope,
+    (paths) => {
+      const next = insertText(
+        text,
+        area.current?.selectionStart ?? text.length,
+        area.current?.selectionEnd ?? text.length,
+        paths.map(quotePath).join(" "),
+      );
+      edit(next.text);
+      requestAnimationFrame(() => {
+        area.current?.focus();
+        area.current?.setSelectionRange(next.caret, next.caret);
+      });
+    },
+    true,
+  );
   const [saved, setSaved] = useState(!!initial.current?.text);
 
   function persist(value: string, next: Attachment[]) {
@@ -209,6 +223,7 @@ export default function AgentInbox({
   return (
     <div
       className={"agent-inbox " + (drop.dragging ? "dragging" : "")}
+      ref={dropScope}
       onDragOver={drop.onDragOver}
       onDragLeave={drop.onDragLeave}
       onDrop={drop.onDrop}
