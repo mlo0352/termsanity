@@ -28,6 +28,9 @@ else:
         count = kernel.GetConsoleProcessList(pids, len(pids))
         return list(pids[:count])
     assert not kernel.GetConsoleWindow(), "the fixture must start without a console"
+    # CREATE_NO_WINDOW may still attach a windowless console on newer Windows.
+    # Detach this fixture only to exercise the allocator path deterministically.
+    kernel.FreeConsole()
     assert not console_processes(), "the fixture must start unattached"
     before = c.windll.user32.GetForegroundWindow()
     spec = importlib.util.spec_from_file_location("console_anchor", Path(__file__).parent.parent / "scripts/windows_console_anchor.py")

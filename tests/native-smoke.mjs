@@ -1,5 +1,5 @@
 import { requireGuiIsolation } from "./gui-isolation.mjs";
-requireGuiIsolation();
+requireGuiIsolation({ physicalInput: true });
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile, open } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -293,6 +293,25 @@ try {
       (s) => s.title === "Native receiving agent" && s.cli?.state === "ready",
     ),
   );
+  // Exercise an actual Windows OLE directory drop, not a synthetic DOM File.
+  const folder = join(dir, "Folder with spaces");
+  await mkdir(folder);
+  const composer = page.getByRole("textbox", { name: "Message to agent", exact: true });
+  await composer.scrollIntoViewIfNeeded();
+  const box = await composer.boundingBox();
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+  await new Promise((done, fail) => {
+    const drag = spawn("powershell.exe", ["-NoProfile", "-Sta", "-File", resolve("tests/fixtures/drop-folder.ps1"),
+      "-Folder", folder, "-AppProcessId", String(app.pid), "-ClientX", String(Math.round((box.x + box.width / 2) * dpr)),
+      "-ClientY", String(Math.round((box.y + box.height / 2) * dpr))], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let error = "";
+    drag.stderr.on("data", chunk => error += chunk);
+    drag.once("error", fail);
+    drag.once("exit", code => code === 0 ? done() : fail(Error(error || "File drop fixture failed " + code)));
+  });
+  await until(async () => (await composer.inputValue()) === '"' + folder + '"');
+  assert.equal((await rpc("snapshot")).deliveries.filter(d => d.toAgentId === cli.agentId).length, 0,
+    "dropping a folder must never submit a prompt");
   await page
     .getByRole("textbox", { name: "Message to agent", exact: true })
     .fill("Native CLI delivery works");
@@ -314,6 +333,21 @@ try {
     (await rpc("snapshot")).sessions.find((s) => s.id === cli.id).pid,
     cli.pid,
   );
+  // Native file drops replace WebView2's HTML OLE drag target. Pointer tab moves
+  // must therefore keep working and retain the exact terminal process.
+  const agentTab = page.getByRole("tab", { name: /^Native receiving agent/ });
+  const sourceGroup = await agentTab.evaluate(el => el.closest("[data-group-id]").dataset.groupId);
+  const destination = page.locator('[data-group-id]').filter({ hasNot: agentTab }).first();
+  const destinationId = await destination.getAttribute("data-group-id");
+  assert.notEqual(sourceGroup, destinationId);
+  const from = await agentTab.boundingBox();
+  const to = await destination.locator(".pane-header").boundingBox();
+  await page.mouse.move(from.x + 24, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 50, to.y + to.height / 2, { steps: 20 });
+  await page.mouse.up();
+  await until(async () => (await agentTab.evaluate(el => el.closest("[data-group-id]").dataset.groupId)) === destinationId);
+  assert.equal((await rpc("snapshot")).sessions.find(s => s.id === cli.id).pid, cli.pid);
   await page.locator(".delivery-list>summary").click();
   await page.getByText("Agent response", { exact: true }).click();
   await page.screenshot({

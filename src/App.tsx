@@ -791,11 +791,13 @@ export default function App() {
       <section
         className={"pane-group " + (focusGroup?.id === g.id ? "focused" : "")}
         data-testid="pane-group"
+        data-group-id={g.id}
         onPointerDown={() => setFocused(g.id)}
         onPointerUp={(e) => {
           const tab = takeTabDrag();
           if (tab) {
             e.stopPropagation();
+            setFocused(g.id);
             changeLayout((node) => moveTab(node, tab.tabId, g.id));
           }
         }}
@@ -809,6 +811,7 @@ export default function App() {
           const tid = dragTabId(e.dataTransfer);
           if (tid) {
             e.preventDefault();
+            setFocused(g.id);
             changeLayout((node) => moveTab(node, tid, g.id));
           }
         }}
@@ -954,6 +957,7 @@ export default function App() {
                   const moved = takeTabDrag();
                   if (moved) {
                     e.stopPropagation();
+                    setFocused(g.id);
                     changeLayout((node) => moveTab(node, moved.tabId, g.id, i));
                   }
                 }}

@@ -1,6 +1,7 @@
 import { build } from "esbuild";
-import { mkdir, cp, copyFile } from "node:fs/promises";
+import { mkdir, cp, copyFile, readFile, writeFile } from "node:fs/promises";
 import { readdirSync } from "node:fs";
+import { hidePtyHelper } from "./hide-pty-helper.mjs";
 await mkdir("runtime", { recursive: true });
 await build({
   entryPoints: ["service/index.ts"],
@@ -15,6 +16,10 @@ await copyFile(process.execPath, "runtime/node.exe");
 await cp("node_modules/node-pty", "runtime/node_modules/node-pty", {
   recursive: true,
 });
+// node-pty's process-list probe is an ordinary Node child, not the PTY itself.
+// Prevent Windows Terminal delegation from creating an empty helper window.
+const ptyAgent = "runtime/node_modules/node-pty/lib/windowsPtyAgent.js";
+await writeFile(ptyAgent, hidePtyHelper(await readFile(ptyAgent, "utf8")));
 // The installed executable bundles Node and Microsoft's ConPTY bindings.
 // Preserve the runtime's embedded third-party license text alongside the binary.
 await copyFile("docs/NODE-LICENSE.txt", "runtime/NODE-LICENSE.txt");
