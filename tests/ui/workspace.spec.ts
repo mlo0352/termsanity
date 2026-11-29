@@ -564,15 +564,12 @@ test("embedded CLI activity, native Tab protection, and scheduled agent labels",
     .click();
   let dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "AI agent", exact: true }).click();
-  await dialog.getByText("CLI launch options", { exact: true }).click();
-  await expect(dialog.getByLabel("CLI arguments", { exact: true })).toHaveValue(
-    JSON.stringify([
-      "--no-daemon",
-      "--ask-for-approval",
-      "never",
-      "--sandbox",
-      "danger-full-access",
-    ]),
+  await expect(dialog.getByLabel("Approvals", { exact: true })).toHaveValue(
+    "unattended",
+  );
+  await dialog.getByText("Advanced", { exact: true }).click();
+  await expect(dialog.getByLabel("Extra options", { exact: true })).toHaveValue(
+    "",
   );
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.screenshot({ path: "test-results/input-recovery.png" });

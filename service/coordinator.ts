@@ -62,9 +62,13 @@ import type { ConversationLink } from "../src/conversation-types";
 import { retireUnusedExamples } from "./cleanup";
 import { DeliveryRouter } from "./delivery-router";
 import { normalizePrompt, isTerminalResponse } from "./cli-screen";
-import { CliMonitor, recoverLostInput, repairSubmittedBackups } from "./cli-monitor";
+import {
+  CliMonitor,
+  recoverLostInput,
+  repairSubmittedBackups,
+} from "./cli-monitor";
 import { windowsPty } from "./terminal-platform";
-import { CODEX_DEFAULT_ARGS } from "../src/cli-defaults";
+import { CODEX_DEFAULT_ARGS, providerDefaultArgs } from "../src/cli-defaults";
 import { parseResumeInput } from "../src/resume-input";
 import { VERSION } from "./version";
 import {
@@ -177,10 +181,14 @@ export async function runCoordinator(dir: string) {
   const hosts = new Map<string, WebSocket>();
   const monitors = new Map<string, CliMonitor>();
   const terminalSizes = new Map<string, { cols: number; rows: number }>();
-  const viewSizes = new WeakMap<WebSocket, Map<string, { cols: number; rows: number }>>();
+  const viewSizes = new WeakMap<
+    WebSocket,
+    Map<string, { cols: number; rows: number }>
+  >();
   function resizeTerminal(sid: string, size: { cols: number; rows: number }) {
     const previous = terminalSizes.get(sid);
-    if (previous && previous.cols === size.cols && previous.rows === size.rows) return;
+    if (previous && previous.cols === size.cols && previous.rows === size.rows)
+      return;
     terminalSizes.set(sid, size);
     for (const client of clients)
       if (subscriptions.get(client)?.has(sid))
@@ -840,7 +848,8 @@ export async function runCoordinator(dir: string) {
               s = store.get<Session>("session", s.id);
               changed();
             }
-            if (msg.type === "cli.event") monitors.get(s.id)?.nativeEvent(msg.event);
+            if (msg.type === "cli.event")
+              monitors.get(s.id)?.nativeEvent(msg.event);
             if (msg.type === "identity.warning")
               setSession({
                 ...store.get<Session>("session", s.id),
@@ -2457,8 +2466,8 @@ export async function runCoordinator(dir: string) {
               }
             : {}),
         };
-        if (v.provider === "codex" && v.cliArgs === undefined)
-          Object.assign(s, { cliArgs: CODEX_DEFAULT_ARGS });
+        if (v.provider && v.cliArgs === undefined)
+          Object.assign(s, { cliArgs: providerDefaultArgs(v.provider) });
         if (nativeId && v.provider === "codex") {
           Object.assign(s, {
             cliArgs: codexDirectoryArgs(s.cliArgs || CODEX_DEFAULT_ARGS, cwd),
@@ -2581,8 +2590,7 @@ export async function runCoordinator(dir: string) {
             s.everLaunched ||
             !!s.launch ||
             s.state === "interrupted");
-        let cliArgs =
-          s.cliArgs || (a.provider === "codex" ? CODEX_DEFAULT_ARGS : []);
+        let cliArgs = s.cliArgs ?? providerDefaultArgs(a.provider);
         if (shouldResume && a.provider !== "generic") {
           if (!nativeId)
             throw new Error(
@@ -2747,7 +2755,7 @@ export async function runCoordinator(dir: string) {
             "The working folder does not exist on this machine. Keep this tab's folder or choose an available project.",
           );
         let cliArgs = conversationOptions(
-          s.cliArgs || (agent.provider === "codex" ? CODEX_DEFAULT_ARGS : []),
+          s.cliArgs ?? providerDefaultArgs(agent.provider),
         );
         if (agent.provider === "codex") {
           const clean: string[] = [];

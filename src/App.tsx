@@ -79,7 +79,11 @@ import brandMark from "../app-icon.svg";
 import { connect, onMessage, rpc, openExternal } from "./api";
 import TerminalView from "./TerminalView";
 import { sessionActivity } from "./activity";
-import { CODEX_DEFAULT_ARGS, PROVIDER_LABELS } from "./cli-defaults";
+import {
+  providerDefaultArgs,
+  parseCommandArguments,
+  PROVIDER_LABELS,
+} from "./cli-defaults";
 import {
   ChatPane,
   EventsPane,
@@ -2111,11 +2115,8 @@ function Dialog(props: DialogProps) {
     [cliAutomation, setCliAutomation] = useState(
       !!project.cliAutomationDefault,
     ),
-    [cliArgs, setCliArgs] = useState(
-      m.type === "new" && m.provider && m.provider !== "codex"
-        ? "[]"
-        : JSON.stringify(CODEX_DEFAULT_ARGS),
-    ),
+    [cliArgs, setCliArgs] = useState(""),
+    [unattended, setUnattended] = useState(true),
     [readyPattern, setReadyPattern] = useState(""),
     [text, setText] = useState(m.type === "handoff" ? m.text : ""),
     [targets, setTargets] = useState<string[]>(
@@ -2176,7 +2177,8 @@ function Dialog(props: DialogProps) {
   }
   function changeProvider(next: string, resetResume = true) {
     setProvider(next);
-    setCliArgs(next === "codex" ? JSON.stringify(CODEX_DEFAULT_ARGS) : "[]");
+    setCliArgs("");
+    setUnattended(true);
     if (next === "generic") setProfile("custom");
     if (next !== "codex") setAdapter("cli");
     if (resetResume) toggleResume(false);
@@ -2444,7 +2446,12 @@ function Dialog(props: DialogProps) {
       adapter: kind === "agent" ? adapter : undefined,
       cliAutomation: kind === "agent" ? cliAutomation : undefined,
       cliArgs:
-        kind === "agent" ? argumentsArray(cliArgs, "CLI arguments") : undefined,
+        kind === "agent"
+          ? [
+              ...providerDefaultArgs(provider, unattended),
+              ...parseCommandArguments(cliArgs),
+            ]
+          : undefined,
       cliReadyPattern:
         kind === "agent" && readyPattern ? readyPattern : undefined,
       resume,
@@ -2922,6 +2929,28 @@ function Dialog(props: DialogProps) {
                   )}
                   {kind === "agent" && adapter === "cli" && (
                     <>
+                      {["claude", "codex"].includes(provider) && (
+                        <label className="field">
+                          Approvals
+                          <select
+                            aria-label="Approvals"
+                            value={unattended ? "unattended" : "ask"}
+                            onChange={(e) =>
+                              setUnattended(e.target.value === "unattended")
+                            }
+                          >
+                            <option value="unattended">
+                              Run without asking
+                            </option>
+                            <option value="ask">Ask before changes</option>
+                          </select>
+                          <small>
+                            {unattended
+                              ? "Can edit files and run commands without approval. Sign-in may still be needed."
+                              : "The agent asks when a change or command needs your approval."}
+                          </small>
+                        </label>
+                      )}
                       <label className="field checkbox-field">
                         <input
                           type="checkbox"
@@ -3010,15 +3039,19 @@ function Dialog(props: DialogProps) {
                         </span>
                       </label>
                       <details className="cli-options">
-                        <summary>CLI launch options</summary>
+                        <summary>Advanced</summary>
                         {provider !== "generic" ? (
                           <label className="field">
-                            CLI arguments (JSON array)
+                            Extra options
                             <input
-                              aria-label="CLI arguments"
+                              aria-label="Extra options"
                               value={cliArgs}
                               onChange={(e) => setCliArgs(e.target.value)}
-                              placeholder={'["resume", "--last"]'}
+                              placeholder={
+                                provider === "claude"
+                                  ? "e.g. --model sonnet"
+                                  : "Optional"
+                              }
                             />
                           </label>
                         ) : (

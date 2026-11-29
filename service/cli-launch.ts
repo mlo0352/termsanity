@@ -8,7 +8,7 @@ import {
   opencodeCommand,
   claudeCommand,
 } from "./provider";
-import { CODEX_DEFAULT_ARGS } from "../src/cli-defaults";
+import { CODEX_DEFAULT_ARGS, providerDefaultArgs } from "../src/cli-defaults";
 
 export type CliLaunch = {
   command: string;
@@ -236,7 +236,7 @@ export function cliLaunch(
         "--settings",
         settings,
         ...(config.mcp ? ["--mcp-config", mcpFile] : []),
-        ...(config.cliArgs || []),
+        ...(config.cliArgs ?? providerDefaultArgs("claude")),
       ],
     };
   }

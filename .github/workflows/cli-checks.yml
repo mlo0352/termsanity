@@ -1,0 +1,31 @@
+name: CLI checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --global @openai/codex@0.172.0 opencode-ai@1.19.6 freebuff@0.2.36
+      - run: freebuff --version
+      - run: npm run build
+      - run: node --test --test-concurrency=1 tests/cli-options.test.mjs tests/freebuff-tui.test.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cli-evidence
+          include-hidden-files: true
+          path: |
+            .test-data/freebuff-tui-*/verification.json
+            .test-data/freebuff-tui-*/terminal.json
+            .test-data/freebuff-tui-*/hosts/*.log
+            .test-data/freebuff-tui-*/config/logs/
+          retention-days: 7
