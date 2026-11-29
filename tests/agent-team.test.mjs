@@ -230,5 +230,28 @@ test(
       await writeFile(path, JSON.stringify(config));
       await new Promise((r) => legacy.close(r));
     }
+    const previousEpoch = (await rpc("snapshot")).sessions.find(
+      (v) => v.id === a.id,
+    ).cli.epoch;
+    await rpc("session.stop", { id: a.id });
+    await rpc("session.launchAgent", {
+      id: a.id,
+      intent: "resume",
+      nativeId: old,
+    });
+    await until(
+      async () =>
+        (await rpc("snapshot")).sessions.find((v) => v.id === a.id).cli
+          ?.state === "ready",
+    );
+    const immediate = (await rpc("snapshot")).sessions.find(
+      (v) => v.id === a.id,
+    );
+    assert.notEqual(
+      immediate.cli.epoch,
+      previousEpoch,
+      "immediate resume must start a new host, not reattach to the dying one",
+    );
+    assert.equal(immediate.conversation.nativeId, old);
   },
 );

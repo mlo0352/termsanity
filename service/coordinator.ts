@@ -215,6 +215,7 @@ export async function runCoordinator(dir: string) {
   }
   const buffers = new Map<string, { data: string; seq: number }>();
   const starting = new Map<string, Promise<any>>();
+  const stopping = new Map<string, Promise<void>>();
   const providers = new Map<string, CodexAdapter>();
   const browsers = new Map<string, BrowserHost>();
   // One budget per credential, so a looping agent cannot hammer the workspace.
@@ -959,6 +960,7 @@ export async function runCoordinator(dir: string) {
     }
   }
   async function startSession(sid: string, restarted = false) {
+    if (stopping.has(sid)) await stopping.get(sid);
     if (starting.has(sid)) return starting.get(sid);
     const work = (async () => {
       let s = store.get<Session>("session", sid);
@@ -1053,17 +1055,42 @@ export async function runCoordinator(dir: string) {
     return work;
   }
   async function stopSession(sid: string) {
-    const s = store.get<Session>("session", sid);
-    monitors.get(sid)?.lost();
-    monitors.get(sid)?.dispose();
-    monitors.delete(sid);
-    if (s.agentId) deliveryRouter.hostEnded(s.agentId);
-    hosts.get(sid)?.send(JSON.stringify({ type: "stop" }));
-    hosts.get(sid)?.close();
-    hosts.delete(sid);
-    owners.delete(sid);
-    setSession({ ...s, state: "stopped" });
-    event(s.projectId, "terminal.stopped", `Stopped ${s.title}`, "human", sid);
+    if (stopping.has(sid)) return stopping.get(sid);
+    const work = (async () => {
+      if (starting.has(sid)) await starting.get(sid).catch(() => {});
+      const s = store.get<Session>("session", sid),
+        host = hosts.get(sid);
+      const oldPid = host
+        ? readJSON(join(dir, "hosts", sid + ".json"))?.pid
+        : undefined;
+      monitors.get(sid)?.lost();
+      monitors.get(sid)?.dispose();
+      monitors.delete(sid);
+      if (s.agentId) deliveryRouter.hostEnded(s.agentId);
+      host?.send(JSON.stringify({ type: "stop" }));
+      host?.close();
+      hosts.delete(sid);
+      owners.delete(sid);
+      setSession({ ...s, state: "stopped" });
+      // A dying host can still answer health/replay for a short interval.
+      // Never let immediate resume attach to it and report a false success.
+      const deadline = Date.now() + 7000;
+      while (oldPid && alive(oldPid) && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 50));
+      if (oldPid && alive(oldPid))
+        throw new Error(
+          "This terminal host is still closing. Wait before resuming it; no other process was stopped.",
+        );
+      event(
+        s.projectId,
+        "terminal.stopped",
+        `Stopped ${s.title}`,
+        "human",
+        sid,
+      );
+    })().finally(() => stopping.delete(sid));
+    stopping.set(sid, work);
+    return work;
   }
   function groupList(node: Layout): Group[] {
     return node.type === "group" ? [node] : node.children.flatMap(groupList);
