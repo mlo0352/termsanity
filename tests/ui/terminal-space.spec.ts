@@ -48,6 +48,7 @@ test("per-terminal small text and compact controls persist while tools details s
     s
       .rpc("snapshot")
       .then((v: any) => v.sessions.find((v: any) => v.projectId === p.id));
+  await expect.poll(async () => (await saved()).state).toBe("running");
   const pid = (await saved()).pid;
   await view
     .getByRole("button", { name: "Smaller terminal text", exact: true })
