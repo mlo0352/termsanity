@@ -159,7 +159,10 @@ export default function TerminalView({
     );
   }
   const needsId =
-    !!agent && previousConversation && agent.provider !== "generic" && !savedId;
+    !!agent &&
+    previousConversation &&
+    (agent.provider !== "generic" || !!s.localProfileId) &&
+    !savedId;
   const launchBlocked =
     launching ||
     checkingId ||

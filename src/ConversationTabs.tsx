@@ -33,6 +33,11 @@ export default function ConversationTabs({
   const supported =
     !!session.localProfileId ||
     ["codex", "claude", "free-pi"].includes(agent.provider);
+  const chats = [...(data?.recorded || [])].sort(
+    (a, b) =>
+      a.firstSeenAt.localeCompare(b.firstSeenAt) ||
+      a.nativeId.localeCompare(b.nativeId),
+  );
   if (!supported && !data?.recorded.length) return null;
   return (
     <div
@@ -40,7 +45,7 @@ export default function ConversationTabs({
       role="group"
       aria-label="Agent conversations"
     >
-      {data?.recorded.map((chat, i) => (
+      {chats.map((chat, i) => (
         <button
           className={chat.nativeId === current ? "active" : ""}
           key={chat.nativeId}
@@ -69,7 +74,7 @@ export default function ConversationTabs({
               .finally(() => setBusy(false));
           }}
         >
-          <span>{chat.title || `Chat ${data.recorded.length - i}`}</span>
+          <span>{chat.title || `Chat ${i + 1}`}</span>
         </button>
       ))}
       {!current && <span className="current-chat">New chat</span>}

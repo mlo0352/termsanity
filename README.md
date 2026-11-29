@@ -4,6 +4,8 @@ A Windows terminal workspace with independently running terminals, flexible spli
 
 ## Run
 
+For supervised multi-agent work, see [agent communication](docs/agent-communication.md): stable routing IDs, actual prompt delivery, reply permissions, reviewed UUID task batches and conversation tabs. Free Pi is supported through its published TUI; private local runners are opt-in adapters rather than release dependencies.
+
 Download **TermSanity.exe** or the ZIP from [Releases](https://github.com/mlo0352/termsanity/releases/latest) and run it. It installs or updates one managed copy under your user profile and repairs the Start menu shortcut. Node and native ConPTY bindings are embedded; Windows 11 and WebView2 are required. A signed installer is also available. `TermSanity.exe --portable` keeps a downloaded copy separate. Workspace data remains in the user profile in either mode.
 
 Opening the installed app or its Start menu shortcut starts its matching bundled service automatically. If login startup is enabled, it runs the same executable in background mode, so upgrades do not leave login pointing at an older cached service. Existing terminals are reattached; active service-owned work is protected during an upgrade. See [startup and recovery](docs/operations.md#application-and-login-startup).

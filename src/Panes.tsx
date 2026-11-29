@@ -1003,6 +1003,42 @@ export function GraphPane({ data, project, notify }: Common) {
             Remove connection
           </button>
           <button onClick={() => setSelected("")}>Dismiss</button>
+          {(() => {
+            const link = edges.find((e) => e.id === selected);
+            if (
+              !link ||
+              !data.agents.some((a) => a.id === link.source) ||
+              !data.agents.some((a) => a.id === link.target)
+            )
+              return null;
+            const reverse = edges.find(
+              (e) => e.source === link.target && e.target === link.source,
+            );
+            return (
+              <button
+                disabled={reverse?.capabilities.includes("message")}
+                title="Grant Message in the reverse direction so the recipient can send a new prompt back"
+                onClick={() =>
+                  void rpc("edge.save", {
+                    projectId: project.id,
+                    source: link.target,
+                    target: link.source,
+                    capabilities: [
+                      ...new Set([...(reverse?.capabilities || []), "message"]),
+                    ],
+                  })
+                    .then(() =>
+                      notify("Reply prompts allowed in the reverse direction"),
+                    )
+                    .catch((e) => notify(e.message))
+                }
+              >
+                {reverse?.capabilities.includes("message")
+                  ? "Reply prompts allowed"
+                  : "Allow reply prompts"}
+              </button>
+            );
+          })()}
         </div>
       )}
       <div className="pane-foot">

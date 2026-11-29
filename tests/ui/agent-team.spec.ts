@@ -124,7 +124,9 @@ test("graph inspector explains direction, copies a secret-free identity brief an
     );
   await dialog.getByRole("button", { name: "Review tasks" }).click();
   expect((await service.rpc("snapshot")).tasks).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Queue 1 tasks" }).click();
+  await dialog
+    .getByRole("button", { name: "Queue 1 task", exact: true })
+    .click();
   await expect
     .poll(async () => (await service.rpc("snapshot")).tasks.length)
     .toBe(1);
@@ -135,7 +137,13 @@ test("New creates a native conversation tab and selecting an old tab resumes its
   const before = (await service.rpc("snapshot")).agents.find(
     (a: any) => a.id === worker.agentId,
   ).nativeSessionId;
+  const response = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/rpc") &&
+      r.request().postDataJSON()?.method === "session.newChat",
+  );
   await page.getByRole("button", { name: "New chat in this agent" }).click();
+  expect(await (await response).json()).toEqual({ result: { ok: true } });
   await expect
     .poll(
       async () =>
@@ -162,7 +170,10 @@ test("New creates a native conversation tab and selecting an old tab resumes its
 test("standard Free Pi and locally registered runners are discoverable without argument arrays", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await page
+    .getByRole("button", { name: "New nested tab", exact: true })
+    .first()
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "AI agent", exact: true }).click();
   const provider = dialog.getByRole("combobox", {

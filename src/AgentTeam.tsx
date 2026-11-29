@@ -219,7 +219,7 @@ export default function AgentTeam({
                       .finally(() => setBusy(false));
                   }}
                 >
-                  Queue {review.length} tasks
+                  Queue {review.length} task{review.length === 1 ? "" : "s"}
                 </button>
               </>
             )}

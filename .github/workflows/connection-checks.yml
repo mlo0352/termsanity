@@ -22,4 +22,6 @@ jobs:
         with:
           name: checked-socket-output
           include-hidden-files: true
-          path: .test-data/socket-output.mjs
+          path: |
+            .test-data/socket-output.mjs
+            test-results/
