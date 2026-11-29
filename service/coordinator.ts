@@ -1057,7 +1057,8 @@ export async function runCoordinator(dir: string) {
   async function stopSession(sid: string) {
     if (stopping.has(sid)) return stopping.get(sid);
     const work = (async () => {
-      if (starting.has(sid)) await starting.get(sid).catch(() => {});
+      const boot = starting.get(sid);
+      if (boot) await boot.catch(() => {});
       const s = store.get<Session>("session", sid),
         host = hosts.get(sid);
       const oldPid = host
