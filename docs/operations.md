@@ -37,6 +37,10 @@ For a manual restore, close the verified UI and use authenticated `service.shutd
 
 ## Terminal input
 
+Each terminal has smaller/larger text buttons, a text-size reset and a **Compact terminal** toggle. These choices belong to that terminal and persist across reconnects and app restarts. Reset uses the workspace font setting again. Compact controls and collapsed tool details leave more rows for narrow or short CLI panes.
+
+Drop a folder or file from Explorer onto an agent to insert its quoted absolute path into the message draft without sending it. Planning chats accept paths too; ordinary terminals paste them without Enter. Native tab dragging still moves tabs between panes. A move within the same workspace retains the terminal process.
+
 The controller grants one UI WebSocket ownership of a terminal's input. A second window can observe it but cannot type while the first owns it. Use **Take input here** to transfer ownership deliberately; this is recorded in the event log. Switching tabs releases ownership; closing a UI connection releases all of its claims. Managed CLI instances have an **Auto-deliver** switch. When enabled, the host verifies that the actual CLI is at its empty input prompt, pastes a queued prompt with bracketed paste, and submits Enter. This path never targets a regular shell. Switching off holds new deliveries and returns manual input without restarting or interrupting the CLI. A visible draft, approval menu, login screen, or unrecognized prompt holds the queue. The project default applies to newly created instances only.
 
 For App Server instances, takeover or pause requests a turn interruption. CLI takeover keeps the turn running. Each CLI host persists delivery receipts before pasting and before submitting, and captures Codex/Claude completion hooks independently of the controller. A controller restart reconciles receipts from surviving CLI hosts. Host loss or an ambiguous submission produces **Needs review**; **Retry after reviewing terminal** creates a new explicit attempt. App Server work still becomes interrupted on controller loss and requires deliberate retry.

@@ -40,11 +40,14 @@ for (const name of readdirSync("node_modules/typescript/lib"))
       `node_modules/typescript/lib/${name}`,
       `runtime/typescript/lib/${name}`,
     );
-await copyFile("node_modules/typescript/LICENSE.txt", "runtime/typescript/LICENSE.txt");
+await copyFile(
+  "node_modules/typescript/LICENSE.txt",
+  "runtime/typescript/LICENSE.txt",
+);
 // The nearest package.json decides whether a .js file is CommonJS. TypeScript's
 // server is CommonJS, and a checkout's root package.json says "module".
 await copyFile(
   "node_modules/typescript/package.json",
   "runtime/typescript/package.json",
 );
-await import('./third-party-notices.mjs');
+await import("./third-party-notices.mjs");
