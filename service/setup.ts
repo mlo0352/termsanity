@@ -139,7 +139,12 @@ export async function inspectSetup(
     ],
     ["opencode", "opencode", opencodeCommand, "https://opencode.ai/docs/"],
     ["freebuff", "Freebuff", freebuffCommand, "https://www.freebuff.com/"],
-    ["free-pi", "Free Pi", freePiCommand, "https://github.com/dennisonbertram/free-pi-cli"],
+    [
+      "free-pi",
+      "Free Pi",
+      freePiCommand,
+      "https://github.com/dennisonbertram/free-pi-cli",
+    ],
   ] as const;
   const managed = managedCodex();
   for (const [id, name, resolve, url] of providers) {

@@ -138,6 +138,52 @@ test("Free Pi telemetry records only native session writes from its own process,
   const journal = await readFile(host + ".conversations.jsonl", "utf8");
   assert.ok(journal.includes(id));
 });
+test("resumed Free Pi append-only writes recover the ID from that exact file before completing", async (t) => {
+  const dir = resolve(".test-data", "pi-resumed-" + randomUUID()),
+    folder = join(dir, ".free-pi", "agent", "sessions", "fixture");
+  await mkdir(folder, { recursive: true });
+  const id = randomUUID(),
+    path = join(folder, "old.jsonl"),
+    host = join(dir, "host.json"),
+    events = [];
+  await writeFile(
+    path,
+    JSON.stringify({ type: "session", id, cwd: dir }) + "\n",
+  );
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const b of req) body += b;
+    events.push(JSON.parse(body));
+    res.end("{}");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  await writeFile(
+    host,
+    JSON.stringify({ port: server.address().port, token: "fixture-host" }),
+  );
+  const append = {
+    type: "message",
+    message: {
+      role: "assistant",
+      stopReason: "stop",
+      content: [{ type: "text", text: "RESUMED_NATIVE_REPLY" }],
+    },
+  };
+  const code = `require('node:fs').appendFileSync(${JSON.stringify(path)},${JSON.stringify(JSON.stringify(append) + "\n")});setTimeout(()=>{},300)`;
+  const r = await child(
+    "--require",
+    [resolve("service/pi-session-observer.cjs"), "-e", code],
+    { TERMSANITY_HOST_FILE: host, TERMSANITY_CLI_EPOCH: "resumed-epoch" },
+  );
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(
+    events.map((e) => e.kind),
+    ["session", "complete"],
+  );
+  assert.ok(events.every((e) => e.sessionId === id));
+  assert.equal(events.at(-1).result, "RESUMED_NATIVE_REPLY");
+});
 test("Free Pi boxed input distinguishes a real empty editor, a draft and a busy agent", async () => {
   const dir = resolve(".test-data", "pi-screen-" + randomUUID());
   await mkdir(dir);

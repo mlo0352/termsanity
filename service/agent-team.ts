@@ -25,6 +25,7 @@ export function describeTeam(
       name: a.name,
       role: a.role,
       provider: a.provider,
+      local_profile: session?.localProfileId || null,
       project_id: a.projectId,
       project: projects.find((p) => p.id === a.projectId)?.name,
       conversation_id:

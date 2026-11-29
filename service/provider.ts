@@ -3,7 +3,7 @@ import {
   spawn,
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { VERSION } from "./version";
@@ -113,6 +113,11 @@ export function freebuffCommand(): { command: string; args: string[] } {
   );
 }
 export function freePiCommand(): { command: string; args: string[] } {
+  if (process.platform !== "win32") {
+    const command = findExecutable("free-pi-cli");
+    if (command)
+      return { command: process.execPath, args: [realpathSync(command)] };
+  }
   const launcher = inNpmModules(join("free-pi-cli", "dist", "index.js"));
   if (launcher) return { command: process.execPath, args: [launcher] };
   throw new Error(

@@ -185,6 +185,11 @@ test(
     const chats = await rpc("session.conversations", { id: a.id });
     assert.ok(chats.recorded.some((c) => c.nativeId === old));
     assert.ok(chats.recorded.some((c) => c.nativeId === next));
+    await until(
+      async () =>
+        (await rpc("snapshot")).sessions.find((s) => s.id === a.id).cli
+          ?.state === "ready",
+    );
     await rpc("session.switchChat", { id: a.id, nativeId: old });
     await until(async () => {
       const s = await rpc("snapshot");

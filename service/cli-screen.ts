@@ -67,6 +67,11 @@ export function promptState(
   while (last >= 0 && !lines[last].trim()) last--;
   const tail = lines.slice(Math.max(0, last - 14), last + 1).join("\n");
   if (
+    provider === "free-pi" &&
+    /^─+\s*[^\p{L}\p{N}\n]*Working(?:\s*·|\s*─)/mu.test(tail)
+  )
+    return { state: "busy", detail: "The agent is working" };
+  if (
     provider === "freebuff" &&
     /\bEnter:\s*(?:confirm(?: and send)?|retry)\b/i.test(tail)
   )
@@ -87,13 +92,24 @@ export function promptState(
   if (provider === "free-pi") {
     // Pi's editor is between horizontal rules; its parked cursor is outside
     // that editor. Never treat arbitrary blank transcript rows as a prompt.
-    const rules = lines.map((line, i) => /^\s*─{8,}\s*$/.test(line) ? i : -1).filter(i => i >= 0);
-    const bottom = rules.at(-1), top = rules.at(-2);
-    if (top !== undefined && bottom !== undefined && bottom - top <= 12 && screen.modes.bracketedPasteMode) {
-      const content = lines.slice(top + 1, bottom).join("\n").trim();
+    const rules = lines
+      .map((line, i) => (/^\s*─{8,}\s*$/.test(line) ? i : -1))
+      .filter((i) => i >= 0);
+    const bottom = rules.at(-1),
+      top = rules.at(-2);
+    if (
+      top !== undefined &&
+      bottom !== undefined &&
+      bottom - top <= 12 &&
+      screen.modes.bracketedPasteMode
+    ) {
+      const content = lines
+        .slice(top + 1, bottom)
+        .join("\n")
+        .trim();
       return !content || /^Try ["“].*\/help for commands$/.test(content)
-        ? {state: "ready", detail: "Waiting for a prompt"}
-        : {state: "draft", detail: "A prompt is already being edited"};
+        ? { state: "ready", detail: "Waiting for a prompt" }
+        : { state: "draft", detail: "A prompt is already being edited" };
     }
   }
   for (let y = last; y >= Math.max(0, last - 12); y--) {

@@ -44,7 +44,13 @@ export default function ConversationTabs({
         <button
           className={chat.nativeId === current ? "active" : ""}
           key={chat.nativeId}
-          disabled={busy}
+          disabled={
+            busy ||
+            (chat.nativeId !== current &&
+              (agent.mode !== "human_takeover" ||
+                (session.state === "running" &&
+                  session.cli?.state !== "ready")))
+          }
           title={
             (chat.title || "Saved chat") +
             " · " +

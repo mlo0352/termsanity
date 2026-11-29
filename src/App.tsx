@@ -2475,7 +2475,7 @@ function Dialog(props: DialogProps) {
       title:
         displayName ||
         (kind === "agent"
-          ? `${provider[0].toUpperCase() + provider.slice(1)} agent`
+          ? `${localProfiles.find((p) => p.id === localProfileId)?.name || PROVIDER_LABELS[provider] || provider} agent`
           : profile === "powershell"
             ? "PowerShell"
             : profile === "windows"

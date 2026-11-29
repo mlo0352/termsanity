@@ -17,6 +17,7 @@ if (hostFile && epoch) {
   let activeId,
     lastId,
     chain = Promise.resolve();
+  const paths = new Map();
   function hook(kind, result = "") {
     const sessionId = activeId;
     chain = chain.then(async () => {
@@ -49,6 +50,22 @@ if (hostFile && epoch) {
         !/[\\/]\.free-pi[\\/]agent[\\/]sessions[\\/].+\.jsonl$/.test(path)
       )
         return;
+      // A resumed file is appended without rewriting its header. Read only
+      // the header of this exact file being written, never scan other chats.
+      if (messages && !paths.has(path)) {
+        const fd = original.openSync(path, "r");
+        try {
+          const header = Buffer.alloc(8192);
+          const length = fs.readSync(fd, header, 0, header.length, 0);
+          inspect(
+            path,
+            header.subarray(0, length).toString("utf8").split("\n")[0],
+          );
+        } finally {
+          original.closeSync(fd);
+        }
+      }
+      if (paths.has(path)) activeId = paths.get(path);
       for (const line of String(data).split("\n")) {
         if (!line.startsWith("{")) continue;
         let e;
@@ -59,6 +76,7 @@ if (hostFile && epoch) {
         }
         if (e.type === "session" && /^[a-f\d-]{36}$/i.test(e.id)) {
           activeId = e.id;
+          paths.set(path, e.id);
           if (lastId === activeId) continue;
           lastId = activeId;
           journal.append(hostFile, {
