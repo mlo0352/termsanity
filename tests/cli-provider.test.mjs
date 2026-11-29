@@ -44,6 +44,28 @@ async function screenOf(lines) {
   return screen;
 }
 
+test("Freebuff session confirmation and retry dialogs need attention instead of looking busy", async () => {
+  const { screen } = await loadModules();
+  for (const action of [
+    "Enter: confirm and send  Esc: back to draft",
+    "Enter: retry  Esc: back to draft",
+  ]) {
+    const terminal = await screenOf([
+      "╭────────────────────────────────────────────╮",
+      "│ ▍Enter a coding task or / for commands      │",
+      "╰────────────────────────────────────────────╯",
+      "┌────────────────────────────────────────────┐",
+      "│ " + action + " │",
+      "└────────────────────────────────────────────┘",
+    ]);
+    try {
+      assert.equal(screen.promptState(terminal, "freebuff").state, "attention");
+    } finally {
+      terminal.dispose();
+    }
+  }
+});
+
 test(
   "opencode and Freebuff resolve their binaries and launch with the configured arguments",
   { timeout: 30000 },

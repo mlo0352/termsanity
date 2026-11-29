@@ -19,8 +19,10 @@ test(
     requireGuiIsolation({ physicalInput: true });
     const dir = resolve(".test-data", "freebuff-tui-" + randomUUID());
     const config = join(dir, "config");
+    const workspace = join(dir, "workspace");
     await mkdir(config, { recursive: true });
-    const git = spawnSync("git", ["init", dir], {
+    await mkdir(workspace, { recursive: true });
+    const git = spawnSync("git", ["init", workspace], {
       windowsHide: true,
       encoding: "utf8",
     });
@@ -38,13 +40,19 @@ test(
     );
     const requests = [];
     let completions = 0;
+    let admission = { status: "none", accessTier: "full" };
     const reply = "FREEBUFF_REPLY_" + randomUUID().replaceAll("-", "");
     const model = "anthropic/claude-sonnet-4.5";
     const handler = async (req, res) => {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const body = Buffer.concat(chunks).toString();
-      requests.push({ method: req.method, path: req.url, body });
+      requests.push({
+        method: req.method,
+        path: req.url,
+        tls: !!req.socket.encrypted,
+        body,
+      });
       const path = new URL(req.url, "http://localhost").pathname;
       const json = (data, status = 200) => {
         res.writeHead(status, { "content-type": "application/json" });
@@ -70,24 +78,29 @@ test(
         send({ content: reply.slice(15) });
         send({}, "stop");
         res.end("data: [DONE]\n\n");
-      } else if (path === "/api/v1/me")
+      } else if (path === "/api/healthz") json({ status: "ok" });
+      else if (path === "/api/v1/me")
         json({
           id: "termsanity-fixture",
           email: "fixture@example.invalid",
           name: "Terminal fixture",
           credits: 10000,
         });
-      else if (path.includes("freebuff/session"))
-        json({
-          status: "active",
-          accessTier: "full",
-          model: req.headers["x-freebuff-model"] || model,
-          instanceId: "fixture-instance",
-          admittedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 3600000).toISOString(),
-          remainingMs: 3600000,
-        });
-      else if (path.includes("catalog")) json({ error: "legacy fixture" }, 404);
+      else if (path.includes("freebuff/session")) {
+        if (req.method === "POST")
+          admission = {
+            status: "active",
+            accessTier: "full",
+            model: req.headers["x-freebuff-model"] || model,
+            instanceId:
+              req.headers["x-freebuff-instance-id"] || "fixture-instance",
+            admittedAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 3600000).toISOString(),
+            remainingMs: 3600000,
+          };
+        json(admission);
+      } else if (path.includes("catalog"))
+        json({ error: "legacy fixture" }, 404);
       else if (path.includes("/agents/"))
         json({
           version: "1.0.0",
@@ -97,6 +110,7 @@ test(
             model,
             systemPrompt: "Answer the user.",
             instructionsPrompt: "Answer the user.",
+            stepPrompt: "",
             toolNames: [],
           },
         });
@@ -151,12 +165,12 @@ test(
     });
     const project = await s.rpc("project.create", {
       name: "Freebuff terminal fixture",
-      root: dir,
+      root: workspace,
     });
     const session = await s.rpc("session.create", {
       projectId: project.id,
       title: "Freebuff TUI",
-      cwd: dir,
+      cwd: workspace,
       executable: process.execPath,
       args: [],
       provider: "freebuff",

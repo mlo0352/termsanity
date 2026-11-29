@@ -67,6 +67,14 @@ export function promptState(
   while (last >= 0 && !lines[last].trim()) last--;
   const tail = lines.slice(Math.max(0, last - 14), last + 1).join("\n");
   if (
+    provider === "freebuff" &&
+    /\bEnter:\s*(?:confirm(?: and send)?|retry)\b/i.test(tail)
+  )
+    return {
+      state: "attention",
+      detail: "Freebuff needs a choice; take input to continue",
+    };
+  if (
     /esc to (?:interrupt|stop)|esc.{0,4}interrupt|working[.…]|thinking[.…]|running.{0,30}(?:esc|interrupt)|press.{0,10}esc.{0,10}stop/i.test(
       tail,
     )
