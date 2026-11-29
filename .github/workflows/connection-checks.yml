@@ -16,7 +16,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install chromium
-      - run: node --test tests/socket-output.test.mjs tests/terminal-connection.test.mjs tests/pty-helper.test.mjs
+      - run: node --test tests/socket-output.test.mjs tests/terminal-connection.test.mjs tests/pty-helper.test.mjs tests/api.test.mjs
       - run: npx playwright test tests/ui/terminal-space.spec.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -75,6 +75,9 @@ async function fetchBootstrap() {
 }
 export async function connect() {
   closed = false;
+  // An explicit newer connection attempt must supersede stale discovery.
+  // Concurrent HTTP requests within the same attempt still share bootstrap.
+  if (generation) bootstrapping = undefined;
   const attempt = ++generation;
   if (reconnect) {
     clearTimeout(reconnect);
@@ -140,6 +143,8 @@ export async function connect() {
 }
 export function disconnect() {
   closed = true;
+  credentials = undefined;
+  bootstrapping = undefined;
   generation++;
   if (reconnect) clearTimeout(reconnect);
   reconnect = undefined;

@@ -130,3 +130,50 @@ test("RPC failures and expired credentials never replay mutations; invalid disco
     true,
   );
 });
+
+test("concurrent workspace requests share discovery and duplicate terminal views share a replay subscription", async (t) => {
+  api.disconnect();
+  t.after(() => api.disconnect());
+  let resolveDiscovery,
+    calls = 0;
+  globalThis.__invoke = () => {
+    calls++;
+    return new Promise((resolve) => (resolveDiscovery = resolve));
+  };
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ result: { available: true } }));
+  const requests = Promise.all([
+    api.rpc("snapshot"),
+    api.rpc("snapshot"),
+    api.rpc("snapshot"),
+  ]);
+  assert.equal(calls, 1);
+  resolveDiscovery(credential(12348));
+  assert.deepEqual(await requests, [
+    { available: true },
+    { available: true },
+    { available: true },
+  ]);
+  globalThis.__invoke = async () => credential(12348);
+  await api.connect();
+  const socket = Socket.instances.at(-1);
+  socket.open();
+  socket.message({ type: "ready" });
+  const first = api.subscribe("shared-terminal"),
+    second = api.subscribe("shared-terminal");
+  assert.equal(
+    socket.sent.filter(
+      (m) => m.type === "subscribe" && m.id === "shared-terminal",
+    ).length,
+    1,
+  );
+  first();
+  assert.equal(socket.sent.filter((m) => m.type === "unsubscribe").length, 0);
+  second();
+  assert.equal(
+    socket.sent.filter(
+      (m) => m.type === "unsubscribe" && m.id === "shared-terminal",
+    ).length,
+    1,
+  );
+});
