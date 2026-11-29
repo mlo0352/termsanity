@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
+import { createSocketSender } from "./socket-output";
 import * as pty from "node-pty";
 import { Terminal } from "@xterm/headless";
 import { atomicJSON, readJSON } from "./common";
@@ -86,14 +87,9 @@ export async function runHost(dir: string, id: string) {
     automation,
     processKind: isCli ? "agent-cli" : "shell",
   };
+  const sendOutput = createSocketSender();
   function broadcast(value: any) {
-    const text = JSON.stringify(value);
-    for (const ws of wss.clients)
-      if (ws.readyState === WebSocket.OPEN) {
-        if (ws.bufferedAmount > 2 * 1024 * 1024)
-          ws.close(1013, "Slow consumer");
-        else ws.send(text);
-      }
+    for (const ws of wss.clients) sendOutput(ws, value);
   }
   function saveOutput() {
     atomicJSON(join(dir, "hosts", id + ".output.json"), {

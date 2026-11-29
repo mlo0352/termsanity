@@ -13,6 +13,7 @@ import {
 import { open as openFile } from "node:fs/promises";
 import { randomUUID as id, createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
+import { createSocketSender } from "./socket-output";
 import {
   BrowserHost,
   hostAllowed,
@@ -213,14 +214,7 @@ export async function runCoordinator(dir: string) {
     event,
     api: runApiDelivery,
   });
-  function send(ws: WebSocket, value: any) {
-    if (ws.readyState !== WebSocket.OPEN) return;
-    if (ws.bufferedAmount > 2 * 1024 * 1024) {
-      ws.close(1013, "Slow consumer");
-      return;
-    }
-    ws.send(JSON.stringify(value));
-  }
+  const send = createSocketSender();
   function broadcast(value: any) {
     for (const ws of clients) send(ws, value);
   }
