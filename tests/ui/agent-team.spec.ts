@@ -187,4 +187,54 @@ test("standard Free Pi and locally registered runners are discoverable without a
   await expect(
     dialog.getByText("Executable path", { exact: true }),
   ).toHaveCount(0);
+  await provider.selectOption("free-pi");
+  await dialog
+    .getByRole("textbox", { name: "Tab name", exact: true })
+    .fill("UI-saved Free Pi worker");
+  await dialog
+    .getByRole("checkbox", { name: "Start after adding", exact: true })
+    .uncheck();
+  await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const saved = (await service.rpc("snapshot")).sessions.find(
+        (s: any) => s.title === "UI-saved Free Pi worker",
+      );
+      return (
+        saved && {
+          provider: saved.provider,
+          state: saved.state,
+          args: saved.cliArgs,
+        }
+      );
+    })
+    .toEqual({ provider: "free-pi", state: "stopped", args: ["--new"] });
+  await page
+    .getByRole("button", { name: "New nested tab", exact: true })
+    .first()
+    .click();
+  await dialog.getByRole("button", { name: "AI agent", exact: true }).click();
+  await dialog
+    .getByRole("combobox", { name: "Provider", exact: true })
+    .selectOption("local:fixture");
+  await dialog
+    .getByRole("textbox", { name: "Tab name", exact: true })
+    .fill("UI-created local worker");
+  await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const created = (await service.rpc("snapshot")).sessions.find(
+        (s: any) => s.title === "UI-created local worker",
+      );
+      return (
+        created && {
+          profile: created.localProfileId,
+          state: created.state,
+          cli: created.cli?.state,
+        }
+      );
+    })
+    .toEqual({ profile: "fixture", state: "running", cli: "ready" });
 });

@@ -2483,9 +2483,13 @@ function Dialog(props: DialogProps) {
               : profile.toUpperCase()),
       cwd: workingRoot,
       executable:
-        profile === "custom" || (kind === "agent" && provider === "generic")
-          ? exe
-          : executables[profile] || "powershell.exe",
+        kind === "agent"
+          ? provider === "generic" && !localProfileId
+            ? exe
+            : executables.powershell || executables.windows || "powershell.exe"
+          : profile === "custom"
+            ? exe
+            : executables[profile] || "powershell.exe",
       args: customArgs,
       recovery: kind === "agent" ? "prompt" : "relaunch",
       provider: kind === "agent" ? provider : undefined,
