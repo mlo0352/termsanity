@@ -16,6 +16,7 @@ public static class FileDropMouse {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point p);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
   public static Point Target(int pid, int x, int y) {
     IntPtr found = IntPtr.Zero;
@@ -31,6 +32,7 @@ public static class FileDropMouse {
       Thread.Sleep(150); mouse_event(4,0,0,0,UIntPtr.Zero);
     }) { IsBackground=true }.Start();
   }
+  public static void ShowFixture(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0043); }
 }
 '@
 if (!(Test-Path -LiteralPath $Folder -PathType Container)) { throw 'Missing fixture folder' }
@@ -51,6 +53,7 @@ $button.Add_MouseDown({
   $form.Close()
 })
 $form.Add_Shown({
+  [FileDropMouse]::ShowFixture($form.Handle)
   $point = $button.PointToScreen((New-Object Drawing.Point(40,30)))
   [FileDropMouse]::Drag($point.X, $point.Y, $target.x, $target.y)
 })
