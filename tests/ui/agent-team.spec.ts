@@ -194,7 +194,9 @@ test("standard Free Pi and locally registered runners are discoverable without a
   await dialog
     .getByRole("checkbox", { name: "Start after adding", exact: true })
     .uncheck();
-  await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "Add planned agent", exact: true })
+    .click();
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => {
@@ -221,6 +223,9 @@ test("standard Free Pi and locally registered runners are discoverable without a
   await dialog
     .getByRole("textbox", { name: "Tab name", exact: true })
     .fill("UI-created local worker");
+  await dialog
+    .getByRole("checkbox", { name: "Start after adding", exact: true })
+    .check();
   await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect
