@@ -480,14 +480,14 @@ export async function runCoordinator(dir: string) {
   function syncLegacyFreebuff(sid: string) {
     const s = store.get<Session>("session", sid),
       file = join(dir, "hosts", sid + ".json"),
-      cfg = readJSON(file);
+      cfg = readJSON(file),
+      agent = s.agentId ? store.get<Agent>("agent", s.agentId) : undefined;
     // New hosts journal their own transitions. Older live hosts can keep running
     // when a process-correlated owner record has been supplied during recovery.
     if (
-      cfg?.launch !== "freebuff" ||
+      !cfg?.epoch ||
       cfg.identityVersion >= 2 ||
-      !cfg.epoch ||
-      !s.agentId
+      agent?.provider !== "freebuff"
     )
       return;
     const cwd = freebuffCwd(s.lastCwd || s.cwd, s.cliArgs),
@@ -504,8 +504,7 @@ export async function runCoordinator(dir: string) {
       };
       legacyFreebuff.set(sid, tracker);
     }
-    const nativeId = tracker!.read(),
-      agent = store.get<Agent>("agent", s.agentId);
+    const nativeId = tracker!.read();
     if (
       !nativeId ||
       (savedConversation(s, agent) === nativeId &&

@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { mkdir, writeFile, stat } from "node:fs/promises";
+import { mkdir, writeFile, readFile, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { toolingService } from "./tooling-helper.mjs";
+import { toolingService, until } from "./tooling-helper.mjs";
 const area = resolve(".test-data", "freebuff-resume-" + randomUUID());
 await mkdir(area, { recursive: true });
 await build({
@@ -210,4 +210,76 @@ test("Freebuff recovery RPCs list, preview and select an exact chat without laun
     snapshot.sessions.find((v) => v.id === neighbor.id).state,
     "stopped",
   );
+});
+
+test("a retained shell with a verified Freebuff owner record keeps tracking chat changes without restarting its terminal", async (t) => {
+  const home = join(area, "legacy-config"),
+    cwd = join(area, "legacy-project");
+  await mkdir(cwd);
+  const olderPath = await save(home, cwd, older, "First shell chat");
+  const newerPath = await save(home, cwd, newer, "Later shell chat");
+  const s = await toolingService(t, "freebuff-legacy-shell", undefined, {
+    FREEBUFF_CONFIG_DIR: home,
+  });
+  const project = await s.rpc("project.create", {
+    name: "Retained shell",
+    root: cwd,
+  });
+  const session = await s.rpc("session.create", {
+    projectId: project.id,
+    title: "Manual Freebuff shell",
+    provider: "freebuff",
+    adapter: "cli",
+    cwd,
+    executable: process.execPath,
+    args: ["-e", "setInterval(()=>{},1000)"],
+  });
+  await s.rpc("session.start", { id: session.id });
+  const hostFile = join(s.dir, "hosts", session.id + ".json");
+  const cfg = JSON.parse(await readFile(hostFile, "utf8"));
+  assert.equal(cfg.launch, undefined, "the provider was entered from a shell");
+  assert.equal(
+    cfg.identityVersion,
+    1,
+    "this host does not poll Freebuff identities itself",
+  );
+  const pidBefore = (await s.rpc("snapshot")).sessions.find(
+    (v) => v.id === session.id,
+  ).pid;
+  const startedAt = Date.parse(cfg.startedAt);
+  await writeFile(
+    join(olderPath, "log.jsonl"),
+    JSON.stringify({
+      pid: cfg.childPid,
+      timestamp: Date.now(),
+      msg: "Saved first chat",
+    }) + "\n",
+  );
+  await writeFile(
+    hostFile + ".freebuff-process.json",
+    JSON.stringify({ pid: cfg.childPid, epoch: cfg.epoch, startedAt }),
+  );
+  const current = async () =>
+    (await s.rpc("snapshot")).sessions.find((v) => v.id === session.id);
+  await until(
+    async () => (await current()).conversation?.nativeId === older,
+    8000,
+  );
+  await writeFile(
+    join(newerPath, "log.jsonl"),
+    JSON.stringify({
+      pid: cfg.childPid,
+      timestamp: Date.now(),
+      msg: "Saved new chat",
+    }) + "\n",
+  );
+  await until(
+    async () => (await current()).conversation?.nativeId === newer,
+    8000,
+  );
+  assert.equal((await current()).pid, pidBefore);
+  assert.equal((await current()).state, "running");
+  const journal = await readFile(hostFile + ".conversations.jsonl", "utf8");
+  assert.ok(journal.includes(older));
+  assert.ok(journal.includes(newer));
 });
