@@ -239,6 +239,10 @@ export default function TerminalView({
     sizingRef.current = sizing;
     const ro = new ResizeObserver(() => sizing.schedule());
     ro.observe(container.current);
+    // Font metrics can settle after the parent has reached its final bounds.
+    // The rendered screen changes then; fit that change without waiting for a click.
+    const screen = term.element?.querySelector(".xterm-screen");
+    if (screen) ro.observe(screen);
     const off = onMessage((m) => {
       if (m.id !== s.id) return;
       if (m.type === "replay") {
@@ -261,14 +265,12 @@ export default function TerminalView({
       if (m.type === "input.denied") setDenied(m.message);
       if (m.type === "claimed") {
         setDenied("");
-        sizing.fitNow();
       }
     });
     const unsub = subscribe(s.id);
     const data = term.onData((data) => send({ type: "input", id: s.id, data }));
     const focus = () => {
       send({ type: "claim", id: s.id });
-      sizing.fitNow();
     };
     container.current.addEventListener("focusin", focus);
     container.current.addEventListener("pointerdown", focus);

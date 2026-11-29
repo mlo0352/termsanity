@@ -110,10 +110,21 @@ test("clicks do not resize a terminal, a drag burst sends its final size once, a
   await expect
     .poll(() => terminal.innerText(), { timeout: 15000 })
     .toContain("READY FOR RESIZE");
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.evaluate(() =>
+    document.fonts.ready.then(() => {
+      (window as any).__fontsReadyAt = performance.now();
+    }),
+  );
   await expect
     .poll(() =>
-      page.evaluate(() => performance.now() - (window as any).__lastSizeAt),
+      page.evaluate(
+        () =>
+          performance.now() -
+          Math.max(
+            (window as any).__lastSizeAt,
+            (window as any).__fontsReadyAt,
+          ),
+      ),
     )
     .toBeGreaterThan(600);
   await page.evaluate(() => {
