@@ -334,6 +334,8 @@ export default function App() {
             m.event.text.slice(0, 100),
         );
     });
+    // Loading the workspace must not depend on a healthy output stream.
+    void refresh();
     void connect();
     return off;
   }, [refresh, notify]);

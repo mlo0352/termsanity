@@ -16,7 +16,7 @@ test("per-terminal small text and compact controls persist while tools details s
   page,
 }) => {
   p = await s.rpc("project.create", { name: "Compact terminals", root: s.dir });
-  let disconnected = false;
+  let disconnected = true;
   let activeSocket: any;
   await page.routeWebSocket(`ws://127.0.0.1:${s.creds.port}/`, (client) => {
     if (disconnected) {
@@ -30,7 +30,7 @@ test("per-terminal small text and compact controls persist while tools details s
   await page.goto("/?project=" + p.id);
   await expect(page.getByTestId("service-connection")).toHaveAttribute(
     "data-connected",
-    "true",
+    "false",
   );
   await page
     .getByRole("button", { name: "New nested tab", exact: true })
@@ -54,6 +54,12 @@ test("per-terminal small text and compact controls persist while tools details s
   await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
   const view = page.locator(".terminal-view:visible");
   await expect(view.locator(".terminal-stage")).toBeVisible();
+  disconnected = false;
+  await expect(page.getByTestId("service-connection")).toHaveAttribute(
+    "data-connected",
+    "true",
+    { timeout: 15000 },
+  );
   const saved = () =>
     s
       .rpc("snapshot")

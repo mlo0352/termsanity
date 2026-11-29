@@ -8,6 +8,7 @@ let delay = 500;
 let generation = 0;
 const listeners = new Set<Listener>();
 const topics = new Map<string, number>();
+let bootstrapping: Promise<{ port: number; token: string }> | undefined;
 export const onMessage = (fn: Listener) => {
   listeners.add(fn);
   return () => {
@@ -22,7 +23,17 @@ const emit = (m: any) =>
       console.error("A workspace event handler failed", e);
     }
   });
-async function bootstrap() {
+function bootstrap() {
+  if (bootstrapping) return bootstrapping;
+  const request = fetchBootstrap();
+  bootstrapping = request;
+  const complete = () => {
+    if (bootstrapping === request) bootstrapping = undefined;
+  };
+  void request.then(complete, complete);
+  return request;
+}
+async function fetchBootstrap() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const pending = isTauri()
@@ -137,7 +148,8 @@ export function disconnect() {
   previous?.close();
 }
 function retry() {
-  credentials = undefined;
+  // A dropped output stream does not invalidate a healthy HTTP controller.
+  // Drafts and workspace actions can still save while the socket reconnects.
   emit({ type: "connection", connected: false });
   if (!closed && !reconnect)
     reconnect = setTimeout(
@@ -153,8 +165,9 @@ export function send(message: any) {
     socket.send(JSON.stringify(message));
 }
 export function subscribe(id: string) {
-  topics.set(id, (topics.get(id) || 0) + 1);
-  send({ type: "subscribe", id });
+  const count = topics.get(id) || 0;
+  topics.set(id, count + 1);
+  if (!count) send({ type: "subscribe", id });
   return () => {
     const count = (topics.get(id) || 1) - 1;
     if (count > 0) topics.set(id, count);
@@ -181,6 +194,7 @@ export async function rpc<T = any>(
       signal: AbortSignal.timeout(method === "tab.move" ? 600000 : 20000),
     });
   } catch {
+    if (credentials === c) credentials = undefined;
     throw new Error(
       "The service did not respond. Wait for reconnection, then retry the action.",
     );

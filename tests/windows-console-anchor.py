@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+sys.dont_write_bytecode = True
 
 if not (os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and os.environ.get("CI")):
     raise RuntimeError("Console/window checks require a hosted test machine.")
