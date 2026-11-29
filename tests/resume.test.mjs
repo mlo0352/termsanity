@@ -92,9 +92,13 @@ test("exact resume retains policy, removes stale selectors and prompts, and neve
     ),
     ["--model", "p/m", "--session", "ses_exact"],
   );
-  assert.throws(
-    () => api.exactResumeArgs("freebuff", [], "anything"),
-    /not verified/,
+  assert.deepEqual(
+    api.exactResumeArgs(
+      "freebuff",
+      ["--continue=older", "--trust-agents"],
+      "2026-11-29T12-00-00.123Z",
+    ),
+    ["--trust-agents", "--continue", "2026-11-29T12-00-00.123Z"],
   );
 });
 test(

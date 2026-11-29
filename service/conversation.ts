@@ -16,6 +16,7 @@ const values = new Set([
   "--ask-for-approval",
   "-C",
   "--cd",
+  "--cwd",
   "--add-dir",
   "--enable",
   "--disable",
@@ -34,7 +35,8 @@ export function conversationOptions(args: string[]) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--") break;
-    if (["--resume", "--session", "--session-id"].includes(arg)) {
+    if (/^--(?:resume|session|session-id|continue)=/.test(arg)) continue;
+    if (["--resume", "--session", "--session-id", "--continue"].includes(arg)) {
       if (args[i + 1] && !args[i + 1].startsWith("-")) i++;
       continue;
     }
@@ -57,7 +59,13 @@ export function argumentConversationId(provider: string, args: string[] = []) {
         ? "resume"
         : provider === "claude"
           ? "--resume"
-          : "--session";
+          : provider === "freebuff"
+            ? "--continue"
+            : "--session";
+    if (flag.startsWith("--") && args[i].startsWith(flag + "=")) {
+      const value = args[i].slice(flag.length + 1);
+      if (validConversationId(provider, value)) return value;
+    }
     if (args[i] === flag && validConversationId(provider, args[i + 1]))
       return args[i + 1];
   }
@@ -75,6 +83,7 @@ export function exactResumeArgs(
   if (provider === "codex") return [...options, "resume", nativeId];
   if (provider === "claude") return [...options, "--resume", nativeId];
   if (provider === "opencode") return [...options, "--session", nativeId];
+  if (provider === "freebuff") return [...options, "--continue", nativeId];
   throw new Error(
     "Exact resume is not verified for this provider. Open its saved conversation explicitly; a fresh chat was not started.",
   );

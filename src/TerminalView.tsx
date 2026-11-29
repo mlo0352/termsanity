@@ -158,7 +158,9 @@ export default function TerminalView({
   const needsId =
     !!agent && previousConversation && agent.provider !== "generic" && !savedId;
   const launchBlocked =
-    launching || checkingId || (needsId && !resumeId.trim());
+    launching ||
+    checkingId ||
+    (needsId && !resumeId.trim() && agent?.provider !== "freebuff");
   useEffect(() => {
     setResumeId("");
     setConfirmNew(false);
@@ -520,7 +522,7 @@ export default function TerminalView({
         </span>
         {agent && (
           <button
-            title="Conversation history — chats opened in this terminal and saved Codex chats"
+            title="Conversation history — chats opened here and saved provider chats"
             aria-label="Conversation history"
             onClick={() => setHistoryOpen(true)}
           >
@@ -861,7 +863,8 @@ export default function TerminalView({
               {agent &&
                 previousConversation &&
                 !savedId &&
-                agent.provider !== "generic" && (
+                agent.provider !== "generic" &&
+                agent.provider !== "freebuff" && (
                   <label className="field">
                     Saved conversation ID
                     <input
@@ -878,7 +881,7 @@ export default function TerminalView({
               {needsId && identityNote && (
                 <p className="identity-note">{identityNote}</p>
               )}
-              {needsId && (
+              {needsId && agent?.provider !== "freebuff" && (
                 <button
                   className="browse-conversations"
                   onClick={() => setHistoryOpen(true)}
@@ -896,18 +899,28 @@ export default function TerminalView({
                 <button
                   className="primary"
                   disabled={launchBlocked || s.state === "starting"}
-                  onClick={() => void run()}
+                  onClick={() =>
+                    needsId && agent.provider === "freebuff"
+                      ? setHistoryOpen(true)
+                      : void run()
+                  }
                 >
                   <Play size={13} />
-                  {launching || s.state === "starting"
-                    ? "Opening"
-                    : previousConversation && agent.provider !== "generic"
-                      ? "Resume"
-                      : "Launch"}{" "}
-                  {PROVIDER_LABELS[agent.provider] || "agent CLI"}
-                  {previousConversation && agent.provider !== "generic"
-                    ? " conversation"
-                    : ""}
+                  {needsId && agent.provider === "freebuff" ? (
+                    "Choose a saved Freebuff chat"
+                  ) : (
+                    <>
+                      {launching || s.state === "starting"
+                        ? "Opening"
+                        : previousConversation && agent.provider !== "generic"
+                          ? "Resume"
+                          : "Launch"}{" "}
+                      {PROVIDER_LABELS[agent.provider] || "agent CLI"}
+                      {previousConversation && agent.provider !== "generic"
+                        ? " conversation"
+                        : ""}
+                    </>
+                  )}
                 </button>
               )}
               {agent &&

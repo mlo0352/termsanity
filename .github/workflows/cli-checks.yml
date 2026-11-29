@@ -21,7 +21,7 @@ jobs:
         id: build
       - run: npx playwright install chromium
       - run: npm test
-      - run: npx playwright test tests/ui/add-resume.spec.ts
+      - run: npx playwright test tests/ui/add-resume.spec.ts tests/ui/freebuff-resume.spec.ts
         if: always() && steps.build.outcome == 'success'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

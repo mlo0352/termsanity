@@ -58,7 +58,14 @@ test("resume input accepts IDs, quoted command paths and copied output while rej
     "x".repeat(32001),
   ])
     assert.ok(parseResumeInput("codex", text).error, text.slice(0, 60));
-  assert.ok(parseResumeInput("freebuff", id).error);
+  assert.deepEqual(
+    parseResumeInput(
+      "freebuff",
+      "freebuff --continue 2026-11-29T12-00-00.123Z",
+    ),
+    { provider: "freebuff", nativeId: "2026-11-29T12-00-00.123Z" },
+  );
+  assert.ok(parseResumeInput("freebuff", "../other-chat").error);
   assert.deepEqual(parseResumeInput("codex", ""), {});
 });
 test("resuming uses the selected working folder and strips old prompts, identities and directory overrides", () => {

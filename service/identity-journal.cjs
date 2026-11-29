@@ -5,7 +5,7 @@ const valid = (r) =>
   typeof r.epoch === "string" &&
   r.epoch.length <= 80 &&
   typeof r.nativeId === "string" &&
-  /^[\w-]{1,160}$/.test(r.nativeId) &&
+  /^[\w][\w.-]{0,159}$/.test(r.nativeId) &&
   typeof r.provider === "string" &&
   /^[\w-]{1,32}$/.test(r.provider);
 const fileFor = (hostFile) => hostFile + ".conversations.jsonl";

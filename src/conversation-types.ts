@@ -20,6 +20,9 @@ export type NativeConversation = {
   updatedAt?: string;
   archived?: boolean;
   source?: string;
+  active?: boolean;
+  resumable?: boolean;
+  resumeDetail?: string;
 };
 export type ConversationList = {
   recorded: (ConversationLink & { title?: string; preview?: string })[];

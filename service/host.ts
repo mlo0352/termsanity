@@ -15,6 +15,7 @@ import type { CliReceipt } from "./cli-protocol";
 import journal from "./identity-journal.cjs";
 import { codexFooterId } from "./codex-identity";
 import { windowsPty } from "./terminal-platform";
+import { freebuffCwd, freebuffIdentityTracker } from "./freebuff-history";
 
 /** Providers whose completion is inferred from the screen, with no hook to call. */
 const SCREEN_ONLY = ["generic", "opencode", "freebuff"];
@@ -108,6 +109,16 @@ export async function runHost(dir: string, id: string) {
   let identityRetryAt = 0;
   const pendingIdentities: Parameters<typeof journal.append>[1][] = [];
   let identityWarning = false;
+  let freebuffPollAt = 0;
+  let freebuffResumeVerified = !config.resumeRequest;
+  const freebuffIdentity =
+    config.launch === "freebuff"
+      ? freebuffIdentityTracker(
+          freebuffCwd(config.lastCwd || config.cwd, config.cliArgs),
+          file + ".freebuff-process.json",
+          epoch,
+        )
+      : undefined;
   function flushIdentities() {
     try {
       // Keep every transition when storage fails, including a /new followed by
@@ -173,6 +184,34 @@ export async function runHost(dir: string, id: string) {
   }
   function analyze() {
     if (identityWarning && Date.now() >= identityRetryAt) flushIdentities();
+    if (freebuffIdentity && Date.now() >= freebuffPollAt) {
+      freebuffPollAt = Date.now() + 1000;
+      try {
+        const nativeId = freebuffIdentity();
+        if (nativeId === config.resumeRequest?.nativeId)
+          freebuffResumeVerified = true;
+        if (
+          nativeId &&
+          (nativeId !== config.providerConversation?.nativeId ||
+            config.providerConversation?.epoch !== epoch)
+        ) {
+          const observed = observeIdentity({
+            nativeId,
+            kind: "session",
+            source: "freebuff-process-log",
+            cwd: lastCwd,
+            active: true,
+          });
+          broadcast({
+            type: "cli.event",
+            id,
+            event: { ...observed, sessionId: nativeId },
+          });
+        }
+      } catch {
+        /* Provider files can be mid-write; retry without disrupting it. */
+      }
+    }
     if (config.launch === "codex" && screen && exitCode === undefined) {
       const nativeId = codexFooterId(screen);
       if (nativeId && nativeId !== config.providerConversation?.nativeId) {
@@ -197,6 +236,12 @@ export async function runHost(dir: string, id: string) {
       next = {
         state: "unknown",
         detail: "This is a shell; launch an agent CLI for delivery",
+      };
+    else if (freebuffIdentity && !freebuffResumeVerified)
+      next = {
+        state: "attention",
+        detail:
+          "Verifying the saved Freebuff chat. Automatic delivery stays paused until its identity is confirmed.",
       };
     else if (active?.phase === "prepared")
       next = { state: "busy", detail: "Submitting the queued prompt" };
@@ -525,6 +570,7 @@ export async function runHost(dir: string, id: string) {
   });
   term.onExit((e) => {
     exitCode = e.exitCode;
+    freebuffPollAt = 0;
     if (active) {
       active = {
         ...active,

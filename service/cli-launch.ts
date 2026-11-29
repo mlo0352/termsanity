@@ -9,6 +9,8 @@ import {
   claudeCommand,
 } from "./provider";
 import { CODEX_DEFAULT_ARGS, providerDefaultArgs } from "../src/cli-defaults";
+import { freebuffCwd, verifyFreebuffResume } from "./freebuff-history";
+import { argumentConversationId } from "./conversation";
 
 export type CliLaunch = {
   command: string;
@@ -241,6 +243,23 @@ export function cliLaunch(
     };
   }
   if (config.launch === "opencode" || config.launch === "freebuff") {
+    if (config.launch === "freebuff") {
+      const nativeId = argumentConversationId("freebuff", config.cliArgs);
+      if (
+        !nativeId &&
+        (config.cliArgs || []).some(
+          (v: string) => v === "--continue" || v.startsWith("--continue="),
+        )
+      )
+        throw Error(
+          "Choose a saved Freebuff chat to resume. An unspecified recent chat was not opened.",
+        );
+      if (nativeId)
+        verifyFreebuffResume(
+          freebuffCwd(config.lastCwd || config.cwd, config.cliArgs),
+          nativeId,
+        );
+    }
     const cli =
       config.launch === "opencode" ? opencodeCommand() : freebuffCommand();
     const base: CliLaunch = {
@@ -255,6 +274,18 @@ export function cliLaunch(
           ? { OPENCODE_DISABLE_AUTOUPDATE: "1" }
           : ({} as Record<string, string>),
     };
+    if (
+      config.launch === "freebuff" &&
+      cli.command === process.execPath &&
+      cli.args.length === 1
+    )
+      base.args = [
+        join(dirname(process.argv[1]), "freebuff-launcher.cjs"),
+        cli.args[0],
+        hostFile + ".freebuff-process.json",
+        epoch,
+        ...(config.cliArgs || []),
+      ];
     if (!config.mcp) return base;
     if (config.launch === "opencode") {
       const result = probe(cli.command, [...cli.args, "--version"]),

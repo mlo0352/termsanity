@@ -59,6 +59,12 @@ import { CodexAdapter } from "./provider";
 import { codexExitId, verifyCodexExitId } from "./conversation-recovery";
 import identityJournal from "./identity-journal.cjs";
 import { nativeConversations, nativePreview } from "./native-conversations";
+import {
+  freebuffConversations,
+  freebuffPreview,
+  freebuffCwd,
+  verifyFreebuffResume,
+} from "./freebuff-history";
 import type { ConversationLink } from "../src/conversation-types";
 import { retireUnusedExamples } from "./cleanup";
 import { DeliveryRouter } from "./delivery-router";
@@ -2428,7 +2434,9 @@ export async function runCoordinator(dir: string) {
         // Each scratch tab gets its own folder, so moving that tab into a
         // project moves exactly the work that was done in it.
         const cwd =
-          project.scratch && resolve(v.cwd) === resolve(project.root)
+          project.scratch &&
+          !(nativeId && v.provider === "freebuff") &&
+          resolve(v.cwd) === resolve(project.root)
             ? uniqueFolder(join(project.root, folderSlug(v.title)))
             : v.cwd;
         const workspaceFolder =
@@ -2512,8 +2520,9 @@ export async function runCoordinator(dir: string) {
       case "session.resolveResume": {
         const v = z
           .object({
-            provider: z.enum(["codex", "claude", "opencode"]),
+            provider: z.enum(["codex", "claude", "opencode", "freebuff"]),
             input: z.string().min(1).max(32000),
+            cwd: z.string().max(4000).optional(),
           })
           .parse(p);
         const parsed = parseResumeInput(v.provider, v.input);
@@ -2527,7 +2536,10 @@ export async function runCoordinator(dir: string) {
                 process.env.CODEX_HOME || join(homedir(), ".codex"),
                 { ids: [parsed.nativeId] },
               ).items[0]
-            : undefined;
+            : v.provider === "freebuff" && v.cwd
+              ? freebuffConversations(v.cwd, { ids: [parsed.nativeId] })
+                  .items[0]
+              : undefined;
         const cwd = native?.cwd.replace(/^\\\\\?\\/, "");
         return {
           nativeId: parsed.nativeId,
@@ -2555,7 +2567,7 @@ export async function runCoordinator(dir: string) {
           .parse(p);
         const sid = request.id;
         let s = store.get<Session>("session", sid);
-        if (s.state === "running")
+        if (["running", "starting"].includes(s.state))
           throw new Error(
             "Stop this shell before launching a new agent process.",
           );
@@ -2591,6 +2603,11 @@ export async function runCoordinator(dir: string) {
               "The saved conversation ID is missing. Paste the exact conversation ID to resume, or explicitly choose New conversation. A fresh chat was not started.",
             );
           cliArgs = exactResumeArgs(a.provider, cliArgs, nativeId);
+          if (a.provider === "freebuff")
+            verifyFreebuffResume(
+              freebuffCwd(s.lastCwd || s.cwd, cliArgs),
+              nativeId,
+            );
           store.put("agent", { ...a, nativeSessionId: nativeId });
         } else if (request.intent === "new") {
           cliArgs = conversationOptions(cliArgs);
@@ -2666,7 +2683,12 @@ export async function runCoordinator(dir: string) {
                 ids: links.map((r) => r.nativeId),
                 limit: 100,
               }).items
-            : [];
+            : agent.provider === "freebuff"
+              ? freebuffConversations(
+                  freebuffCwd(session.lastCwd || session.cwd, session.cliArgs),
+                  { ids: links.map((r) => r.nativeId), limit: 100 },
+                ).items
+              : [];
         const recorded = links.map((link) => ({
           ...link,
           title: metadata.find((m) => m.nativeId === link.nativeId)?.title,
@@ -2682,7 +2704,17 @@ export async function runCoordinator(dir: string) {
                 query: v.query,
                 offset: v.offset,
               })
-            : { items: [], more: false, available: agent.provider === "codex" };
+            : agent.provider === "freebuff" && v.scope !== "recorded"
+              ? freebuffConversations(
+                  freebuffCwd(session.lastCwd || session.cwd, session.cliArgs),
+                  { query: v.query, offset: v.offset },
+                )
+              : {
+                  items: [],
+                  more: false,
+                  available:
+                    agent.provider === "codex" || agent.provider === "freebuff",
+                };
         return {
           recorded: v.query
             ? recorded.filter((r) =>
@@ -2701,6 +2733,11 @@ export async function runCoordinator(dir: string) {
         const v = z.object({ id: key, nativeId: z.string().max(160) }).parse(p);
         const session = store.get<Session>("session", v.id),
           agent = store.get<Agent>("agent", session.agentId || "");
+        if (agent.provider === "freebuff")
+          return freebuffPreview(
+            freebuffCwd(session.lastCwd || session.cwd, session.cliArgs),
+            v.nativeId,
+          );
         if (agent.provider !== "codex")
           throw new Error(
             "Native previews are currently available for Codex. The recorded ID can still be copied or resumed.",
@@ -2735,7 +2772,12 @@ export async function runCoordinator(dir: string) {
                 process.env.CODEX_HOME || join(homedir(), ".codex"),
                 { ids: [v.nativeId] },
               ).items[0]
-            : undefined;
+            : agent.provider === "freebuff"
+              ? verifyFreebuffResume(
+                  freebuffCwd(s.lastCwd || s.cwd, s.cliArgs),
+                  v.nativeId,
+                ).conversation
+              : undefined;
         if (!known && !native)
           throw new Error(
             "This conversation is not in the tab's recorded history or local provider history",

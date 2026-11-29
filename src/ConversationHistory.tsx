@@ -24,7 +24,7 @@ export default function ConversationHistory({
   const [scope, setScope] = useState<"recorded" | "folder" | "machine">(
     session.conversation?.nativeId
       ? "recorded"
-      : provider === "codex"
+      : provider === "codex" || provider === "freebuff"
         ? "folder"
         : "recorded",
   );
@@ -78,7 +78,7 @@ export default function ConversationHistory({
     setPreview(null);
     setPreviewError("");
     setOriginalFolder(false);
-    if (!selected || provider !== "codex") return;
+    if (!selected || !["codex", "freebuff"].includes(provider)) return;
     let disposed = false;
     void rpc<any>("session.conversationPreview", {
       id: session.id,
@@ -154,10 +154,15 @@ export default function ConversationHistory({
           }}
         >
           <option value="recorded">Recorded in this terminal</option>
-          {provider === "codex" && (
+          {["codex", "freebuff"].includes(provider) && (
             <>
-              <option value="folder">Codex chats in this folder</option>
-              <option value="machine">All Codex chats on this machine</option>
+              <option value="folder">
+                {provider === "freebuff" ? "Freebuff" : "Codex"} chats in this
+                folder
+              </option>
+              {provider === "codex" && (
+                <option value="machine">All Codex chats on this machine</option>
+              )}
             </>
           )}
         </select>
@@ -224,7 +229,7 @@ export default function ConversationHistory({
                 : scope === "recorded"
                   ? "No conversations have been recorded for this terminal yet."
                   : data?.available === false
-                    ? "Local Codex history could not be read."
+                    ? "Local chat history could not be read."
                     : "No matching conversations."}
             </p>
           )}
@@ -259,6 +264,17 @@ export default function ConversationHistory({
                 </>
               )}
               {previewError && <p className="setup-privacy">{previewError}</p>}
+              {preview?.conversation.active && (
+                <p className="setup-privacy">
+                  This chat is open in another process. That terminal keeps
+                  running.
+                </p>
+              )}
+              {preview?.conversation.resumeDetail && (
+                <p className="form-error">
+                  {preview.conversation.resumeDetail}
+                </p>
+              )}
               {preview?.messages.length ? (
                 preview.messages.map((m, i) => (
                   <article key={i}>
@@ -275,7 +291,7 @@ export default function ConversationHistory({
                 <p className="setup-privacy">
                   {preview
                     ? "No message preview is available for this conversation yet."
-                    : provider === "codex" && !previewError
+                    : ["codex", "freebuff"].includes(provider) && !previewError
                       ? "Loading preview…"
                       : "Copy this ID or select it to resume the saved chat."}
                 </p>
@@ -308,7 +324,7 @@ export default function ConversationHistory({
           </button>
         </div>
       )}
-      {selected && preview?.conversation.cwd && (
+      {selected && provider === "codex" && preview?.conversation.cwd && (
         <label className="checkbox-field">
           <input
             type="checkbox"
@@ -336,14 +352,28 @@ export default function ConversationHistory({
           Close
         </button>
         <button
-          disabled={!selected || running || busy}
+          disabled={
+            !selected ||
+            running ||
+            busy ||
+            !!preview?.conversation.active ||
+            preview?.conversation.resumable === false ||
+            !!previewError
+          }
           onClick={() => void useConversation(false)}
         >
           Use this conversation
         </button>
         <button
           className="primary"
-          disabled={!selected || running || busy}
+          disabled={
+            !selected ||
+            running ||
+            busy ||
+            !!preview?.conversation.active ||
+            preview?.conversation.resumable === false ||
+            !!previewError
+          }
           onClick={() => void useConversation(true)}
         >
           {busy ? "Opening…" : "Resume here"}

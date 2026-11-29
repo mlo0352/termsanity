@@ -2230,7 +2230,7 @@ function Dialog(props: DialogProps) {
     const timer = setTimeout(() => {
       void rpc<{ nativeId: string; title?: string; cwd?: string }>(
         "session.resolveResume",
-        { provider, input: resumeChoice.nativeId },
+        { provider, input: resumeChoice.nativeId, cwd: root },
       )
         .then((result) => {
           if (disposed) return;
@@ -2246,7 +2246,13 @@ function Dialog(props: DialogProps) {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [canResume, resumeExisting, resumeChoice.nativeId, provider]);
+  }, [
+    canResume,
+    resumeExisting,
+    resumeChoice.nativeId,
+    provider,
+    provider === "freebuff" ? root : "",
+  ]);
   useEffect(() => {
     if (m.type !== "new") return;
     let disposed = false;
@@ -2438,7 +2444,7 @@ function Dialog(props: DialogProps) {
             ? resumeMatch
             : await rpc<{ nativeId: string; title?: string; cwd?: string }>(
                 "session.resolveResume",
-                { provider, input: resume },
+                { provider, input: resume, cwd: root },
               );
         if (!resumeEdits.current.root && match.cwd) workingRoot = match.cwd;
         if (!resumeEdits.current.name && match.title)

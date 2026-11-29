@@ -217,7 +217,7 @@ test("invalid input cannot create an agent; manual names and folders survive loo
     nativeId,
   );
 });
-test("resume lines identify the provider and switching to an unsupported provider clears the optional resume", async ({
+test("resume lines identify the provider and switching providers clears the optional resume", async ({
   page,
 }) => {
   const dialog = await openAgent(page);
@@ -239,7 +239,7 @@ test("resume lines identify the provider and switching to an unsupported provide
   await dialog.getByLabel("Provider", { exact: true }).selectOption("freebuff");
   await expect(
     dialog.getByRole("checkbox", { name: "Resume existing chat" }),
-  ).toHaveCount(0);
+  ).toBeVisible();
   await dialog
     .getByRole("button", { name: "Add planned agent", exact: true })
     .click();

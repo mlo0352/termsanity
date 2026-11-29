@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, cp, utimes } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -15,7 +15,7 @@ import xterm from "@xterm/headless";
 // by Freebuff's production model or access to its production account service.
 test(
   "real Freebuff TUI accepts automatic multiline delivery and returns its response",
-  { timeout: 150000 },
+  { timeout: 240000 },
   async (t) => {
     requireGuiIsolation({ physicalInput: true });
     const dir = resolve(".test-data", "freebuff-tui-" + randomUUID());
@@ -229,6 +229,75 @@ test(
       );
       console.log(
         "Actual Freebuff TUI + automatic paste + Enter + streamed loopback reply + completed task verified.",
+      );
+      const originalId = await until(
+        async () => (await snapshot()).session.conversation?.nativeId,
+        20000,
+      );
+      assert.ok(originalId, "the actual child's native chat ID was recorded");
+      await s.rpc("session.stop", { id: session.id });
+      await until(async () => (await snapshot()).session.state === "stopped");
+      const source = join(config, "projects", "workspace", "chats", originalId);
+      const decoyId = "2099-01-01T00-00-00.000Z",
+        decoy = join(config, "projects", "workspace", "chats", decoyId);
+      await cp(source, decoy, { recursive: true });
+      for (const name of ["chat-messages.json", "run-state.json"]) {
+        const file = join(decoy, name);
+        await writeFile(
+          file,
+          (await readFile(file, "utf8")).replaceAll(reply, "WRONG_RECENT_CHAT"),
+        );
+        const future = new Date(Date.now() + 120000);
+        await utimes(file, future, future);
+      }
+      admission = { status: "none", accessTier: "full" };
+      const requestsBeforeResume = completions;
+      await s.rpc("session.launchAgent", {
+        id: session.id,
+        intent: "resume",
+        nativeId: originalId,
+      });
+      await until(
+        async () =>
+          (await snapshot()).session.resumeRequest?.state === "confirmed",
+        30000,
+      );
+      await until(
+        async () => (await snapshot()).session.cli?.state === "ready",
+        30000,
+      );
+      const restored = await s.rpc("session.output", { id: session.id });
+      const terminal = new xterm.Terminal({
+        cols: 100,
+        rows: 30,
+        scrollback: 1000,
+      });
+      await new Promise((resolve) => terminal.write(restored.data, resolve));
+      const transcript = Array.from(
+        { length: terminal.buffer.active.length },
+        (_, i) =>
+          terminal.buffer.active.getLine(i)?.translateToString(true) || "",
+      ).join("\n");
+      terminal.dispose();
+      assert.ok(
+        transcript.includes(reply),
+        "the real CLI rendered the original saved response",
+      );
+      assert.ok(
+        !transcript.includes("WRONG_RECENT_CHAT"),
+        "the newer decoy was not selected",
+      );
+      assert.equal(
+        completions,
+        requestsBeforeResume,
+        "resuming does not replay a model prompt",
+      );
+      assert.equal(
+        (await snapshot()).session.conversation.nativeId,
+        originalId,
+      );
+      console.log(
+        "Actual Freebuff exact resume restored the original chat, rejected a newer decoy and submitted no model prompt.",
       );
       passed = true;
     } finally {

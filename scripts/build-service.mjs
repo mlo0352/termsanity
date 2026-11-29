@@ -25,6 +25,10 @@ await writeFile(ptyAgent, hidePtyHelper(await readFile(ptyAgent, "utf8")));
 await copyFile("docs/NODE-LICENSE.txt", "runtime/NODE-LICENSE.txt");
 await copyFile("service/cli-hook.cjs", "runtime/cli-hook.cjs");
 await copyFile("service/identity-journal.cjs", "runtime/identity-journal.cjs");
+await copyFile(
+  "service/freebuff-launcher.cjs",
+  "runtime/freebuff-launcher.cjs",
+);
 await copyFile("service/codex-hook-trust.cjs", "runtime/codex-hook-trust.cjs");
 // TypeScript's language service ships with the runtime, so a project without
 // node_modules still gets diagnostics. tsserver reads its lib.*.d.ts files from

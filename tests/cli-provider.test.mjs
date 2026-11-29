@@ -133,7 +133,12 @@ test(
         launch.cliLaunch({ launch: "freebuff" }, host, "epoch"),
         {
           command: process.execPath,
-          args: [npmFreebuff],
+          args: [
+            join(dirname(process.argv[1]), "freebuff-launcher.cjs"),
+            npmFreebuff,
+            host + ".freebuff-process.json",
+            "epoch",
+          ],
           env: {},
         },
       );
