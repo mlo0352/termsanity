@@ -671,8 +671,40 @@ export async function runHost(dir: string, id: string) {
     };
     saveReceipt(active);
     analyze();
+    const beforePaste = seq,
+      pastedAt = Date.now();
     term.write("\x1b[200~" + text + "\x1b[201~");
-    await new Promise((r) => setTimeout(r, 120));
+    let pasteVisible = config.launch !== "freebuff";
+    if (config.launch === "freebuff" && screen) {
+      // Freebuff's editor processes paste asynchronously. A fixed 120ms can
+      // send Enter while it still ignores submit, leaving a phantom busy task.
+      // Acknowledge its actual draft render and a quiet display first.
+      const deadline = pastedAt + 3000;
+      while (automation && exitCode === undefined && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40));
+        if (
+          seq > beforePaste &&
+          Date.now() - pastedAt >= 500 &&
+          Date.now() - lastOutput >= 200 &&
+          promptState(screen, "freebuff").state === "draft"
+        ) {
+          pasteVisible = true;
+          break;
+        }
+      }
+    } else await new Promise((r) => setTimeout(r, 120));
+    if (!pasteVisible) {
+      active = {
+        ...active,
+        phase: "uncertain",
+        error:
+          "The CLI did not confirm that the pasted prompt finished rendering. The text was left for review; Enter was not sent.",
+      };
+      saveReceipt(active);
+      active = undefined;
+      analyze();
+      return;
+    }
     if (!automation || exitCode !== undefined) {
       active = {
         ...active,

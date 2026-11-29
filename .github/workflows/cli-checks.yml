@@ -20,10 +20,12 @@ jobs:
       - run: npm run build
         id: build
       - run: npx playwright install chromium
-      - run: node --test --test-concurrency=2 tests/freebuff-resume.test.mjs tests/cli-provider.test.mjs tests/cli-launch.test.mjs tests/resume.test.mjs tests/add-resume.test.mjs
+      - run: node --test --test-concurrency=2 tests/freebuff-resume.test.mjs tests/cli-provider.test.mjs tests/cli-launch.test.mjs tests/resume.test.mjs tests/add-resume.test.mjs tests/agent-team.test.mjs tests/agent-bridge.test.mjs tests/cli-stall.test.mjs tests/workspaces.test.mjs
       - run: node --test tests/freebuff-tui-smoke.mjs
         if: always() && steps.build.outcome == 'success'
-      - run: npx playwright test tests/ui/add-resume.spec.ts tests/ui/freebuff-resume.spec.ts tests/ui/resize-recovery.spec.ts tests/ui/resize-paint.spec.ts
+      - run: node --test tests/freebuff-tui-smoke.mjs
+        if: success()
+      - run: npx playwright test tests/ui/add-resume.spec.ts tests/ui/freebuff-resume.spec.ts tests/ui/resize-recovery.spec.ts tests/ui/resize-paint.spec.ts tests/ui/agent-team.spec.ts tests/ui/workspace.spec.ts
         if: always() && steps.build.outcome == 'success'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

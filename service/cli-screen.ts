@@ -37,7 +37,21 @@ function boxPrompt(
       value = inner[1];
     } else {
       if (!text.includes("▍")) continue;
-      value = text.replace(/[│╭╮╰╯▍]/g, "");
+      // The caret can be on an empty final line of a multiline draft. Read
+      // its whole frame so that blank caret line never looks like empty input.
+      let top = y,
+        bottom = y;
+      while (top > 0 && !lines[top].includes("╭")) top--;
+      while (bottom < lines.length - 1 && !lines[bottom].includes("╰"))
+        bottom++;
+      value = (
+        top < y &&
+        bottom > y &&
+        lines[top].includes("╭") &&
+        lines[bottom].includes("╰")
+          ? lines.slice(top + 1, bottom).join("\n")
+          : text
+      ).replace(/[│╭╮╰╯▍]/g, "");
     }
     if (!screen.modes.bracketedPasteMode)
       return {

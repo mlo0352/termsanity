@@ -229,4 +229,9 @@ test("Free Pi boxed input distinguishes a real empty editor, a draft and a busy 
   const transcript = await screen("› an old prompt\r\ncompleted output\r\n");
   assert.equal(promptState(transcript, "generic").state, "unknown");
   transcript.dispose();
+  const freebuffDraft = await screen(
+    "╭────────────────────╮\r\n│ a queued multiline task │\r\n│ ▍ │\r\n╰────────────────────╯",
+  );
+  assert.equal(promptState(freebuffDraft, "freebuff").state, "draft");
+  freebuffDraft.dispose();
 });
