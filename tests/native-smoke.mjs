@@ -277,13 +277,15 @@ try {
     .getByLabel("Executable path", { exact: true })
     .fill(process.execPath);
   await dialog
-    .getByLabel("Arguments (JSON array)", { exact: true })
+    .getByLabel("Arguments", { exact: true })
     .fill(
-      JSON.stringify([
+      [
         resolve("tests/fixtures/interactive-agent.cjs"),
         join(dir, "native-submissions.jsonl"),
         "700",
-      ]),
+      ]
+        .map((value) => '"' + value + '"')
+        .join(" "),
     );
   await dialog.getByRole("button", { name: "Add agent", exact: true }).click();
   const cli = await until(async () =>
