@@ -278,34 +278,38 @@ test(
         30000,
       );
       const resumedEpoch = (await snapshot()).session.cli.epoch;
-      const restored = await until(async () => {
+      const transcript = await until(async () => {
         const frame = JSON.parse(
           await readFile(
             join(dir, "hosts", session.id + ".output.json"),
             "utf8",
           ),
         );
-        return (
-          frame.epoch === resumedEpoch &&
-          Number.isInteger(frame.currentStart) &&
-          frame
-        );
-      });
-      const terminal = new xterm.Terminal({
-        cols: 100,
-        rows: 30,
-        scrollback: 1000,
-        allowProposedApi: true,
-      });
-      await new Promise((resolve) =>
-        terminal.write(restored.data.slice(restored.currentStart), resolve),
-      );
-      const transcript = Array.from(
-        { length: terminal.buffer.active.length },
-        (_, i) =>
-          terminal.buffer.active.getLine(i)?.translateToString(true) || "",
-      ).join("\n");
-      terminal.dispose();
+        if (
+          frame.epoch !== resumedEpoch ||
+          !Number.isInteger(frame.currentStart)
+        )
+          return false;
+        const terminal = new xterm.Terminal({
+          cols: 100,
+          rows: 30,
+          scrollback: 1000,
+          allowProposedApi: true,
+        });
+        try {
+          await new Promise((resolve) =>
+            terminal.write(frame.data.slice(frame.currentStart), resolve),
+          );
+          const text = Array.from(
+            { length: terminal.buffer.active.length },
+            (_, i) =>
+              terminal.buffer.active.getLine(i)?.translateToString(true) || "",
+          ).join("\n");
+          return text.includes(reply) && text;
+        } finally {
+          terminal.dispose();
+        }
+      }, 20000);
       assert.ok(
         transcript.includes(reply),
         "the real CLI rendered the original saved response",
