@@ -57,7 +57,7 @@ export class DeliveryRouter {
         ? "You"
         : this.store.get<Agent>("agent", actor.replace(/^agent:/, "")).name;
     const prompt = normalizePrompt(
-      `[TermSanity ${kind} ${resourceId}]\nTo: ${agent.name} (agent_id: ${agent.id})\nRole: ${agent.role || "team member"}\nFrom: ${from}${actor === "human" ? "" : " (agent_id: " + actor.replace(/^agent:/, "") + ")"}\nThis is a supervised local relay. Your agent_id stays the same across new chats. ${kind === "task" ? "Report the result using submit_result with this task ID, or return a clear final answer for the delivery receipt." : "Return a clear answer for the sender to read in list_messages."}\n\n${text}`,
+      `[TermSanity ${kind} ${resourceId}]\nTo: ${agent.name} (agent_id: ${agent.id})\n${actor === "human" ? "" : "Sender agent_id: " + actor.replace(/^agent:/, "") + "\n"}${agent.role ? "Role: " + agent.role + "\n" : ""}Supervised relay; agent_id persists across chats. ${kind === "task" ? "Use submit_result with this task ID, or return a clear final answer." : "Return a clear answer; the sender can read it with list_messages."}\nFrom: ${from}\n\n${text}`,
     );
     const delivery: Delivery = {
       id: randomUUID(),

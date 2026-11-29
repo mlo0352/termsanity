@@ -221,4 +221,12 @@ test("Free Pi boxed input distinguishes a real empty editor, a draft and a busy 
   );
   assert.equal(promptState(busy, "free-pi").state, "busy");
   busy.dispose();
+  const wrapped = await screen(
+    "READY_OK\r\n› " + "long retained input ".repeat(30),
+  );
+  assert.equal(promptState(wrapped, "generic").state, "draft");
+  wrapped.dispose();
+  const transcript = await screen("› an old prompt\r\ncompleted output\r\n");
+  assert.equal(promptState(transcript, "generic").state, "unknown");
+  transcript.dispose();
 });

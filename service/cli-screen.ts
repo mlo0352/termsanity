@@ -129,13 +129,25 @@ export function promptState(
       }
     }
     if (!prefix) continue;
-    // Old prompts and quoted transcript text are not the live input field.
-    if (b.cursorY !== y) continue;
+    // A retained editable prompt may wrap across physical rows. Only follow
+    // xterm's actual continuation rows, never an unrelated transcript newline.
+    if (y > b.cursorY) continue;
+    let sameInput = true;
+    for (let row = y + 1; row <= b.cursorY; row++)
+      if (!b.getLine(b.viewportY + row)?.isWrapped) sameInput = false;
+    if (!sameInput) continue;
     const start = prefix[0].length;
     let content = "";
-    for (let x = start; x < line.length; x++) {
-      const c = line.getCell(x);
-      if (c && !c.isDim()) content += c.getChars();
+    let inputText = "";
+    for (let row = y; row <= b.cursorY; row++) {
+      const part = b.getLine(b.viewportY + row);
+      if (!part) continue;
+      const from = row === y ? start : 0;
+      inputText += part.translateToString(true).slice(from);
+      for (let x = from; x < part.length; x++) {
+        const c = part.getCell(x);
+        if (c && !c.isDim()) content += c.getChars();
+      }
     }
     const placeholder =
       /^(?:Ask Codex|Ask Claude|Try ["“]|What (?:would|can)|Describe |Explain this|Summarize |Write tests|Find and fix|Implement |Improve |Run \/|Type a message)/i.test(
@@ -143,7 +155,7 @@ export function promptState(
       );
     const atStart = b.cursorY === y && b.cursorX <= start;
     const empty =
-      !text.slice(start).trim() || !content.trim() || (placeholder && atStart);
+      !inputText.trim() || !content.trim() || (placeholder && atStart);
     if (!empty)
       return { state: "draft", detail: "A prompt is already being edited" };
     if (!screen.modes.bracketedPasteMode)
