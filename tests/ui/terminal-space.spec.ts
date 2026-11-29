@@ -16,6 +16,16 @@ test("per-terminal small text and compact controls persist while tools details s
   page,
 }) => {
   p = await s.rpc("project.create", { name: "Compact terminals", root: s.dir });
+  let disconnected = false;
+  let activeSocket: any;
+  await page.routeWebSocket(`ws://127.0.0.1:${s.creds.port}/`, (client) => {
+    if (disconnected) {
+      client.close({ code: 1013, reason: "Fixture interruption" });
+      return;
+    }
+    activeSocket = client;
+    client.connectToServer();
+  });
   await page.route("**/__bootstrap", (r) => r.fulfill({ json: s.creds }));
   await page.goto("/?project=" + p.id);
   await expect(page.getByTestId("service-connection")).toHaveAttribute(
@@ -70,4 +80,39 @@ test("per-terminal small text and compact controls persist while tools details s
     .getByRole("button", { name: "Reset terminal text size", exact: true })
     .click();
   await expect.poll(async () => (await saved()).terminalFontSize).toBeNull();
+  const composer = page.getByRole("textbox", {
+    name: "Message to agent",
+    exact: true,
+  });
+  await composer.fill("Keep this draft through a disconnect");
+  await page
+    .locator(".xterm:visible")
+    .evaluate((el) => ((window as any).savedTerminalElement = el));
+  disconnected = true;
+  activeSocket.close({ code: 1013, reason: "Fixture interruption" });
+  await expect(page.getByTestId("service-connection")).toHaveAttribute(
+    "data-connected",
+    "false",
+  );
+  await expect(composer).toHaveValue("Keep this draft through a disconnect");
+  await composer.fill("I can still edit while reconnecting");
+  await expect(
+    page.getByRole("heading", {
+      name: "Connecting your workspace",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  disconnected = false;
+  await expect(page.getByTestId("service-connection")).toHaveAttribute(
+    "data-connected",
+    "true",
+    { timeout: 15000 },
+  );
+  await expect(composer).toHaveValue("I can still edit while reconnecting");
+  expect(
+    await page
+      .locator(".xterm:visible")
+      .evaluate((el) => el === (window as any).savedTerminalElement),
+  ).toBe(true);
+  expect((await saved()).pid).toBe(pid);
 });

@@ -23,6 +23,7 @@ else:
     kernel = c.WinDLL("kernel32", use_last_error=True)
     kernel.GetConsoleWindow.restype = c.c_void_p
     c.windll.user32.GetForegroundWindow.restype = c.c_void_p
+    c.windll.user32.IsWindowVisible.argtypes = [c.c_void_p]
     def console_processes():
         pids = (c.c_ulong * 64)()
         count = kernel.GetConsoleProcessList(pids, len(pids))
@@ -39,6 +40,7 @@ else:
     created = module.ensure_headless_console()
     anchor_processes = console_processes()
     assert created and os.getpid() in anchor_processes, (created, anchor_processes)
+    assert not kernel.GetConsoleWindow() or not c.windll.user32.IsWindowVisible(kernel.GetConsoleWindow())
     assert not module.ensure_headless_console(), "a second call must retain the existing attachment"
     assert not kernel.AllocConsole(), "pywinpty must find an existing console rather than allocate a visible one"
     from winpty import PtyProcess
@@ -59,6 +61,7 @@ else:
     try:
         assert finished.wait(15), "the real pseudoterminal must retain input/output"
         assert os.getpid() in console_processes()
+        assert not kernel.GetConsoleWindow() or not c.windll.user32.IsWindowVisible(kernel.GetConsoleWindow())
         assert c.windll.user32.GetForegroundWindow() == before, "worker startup must preserve foreground focus"
     finally:
         proc.close(force=True)

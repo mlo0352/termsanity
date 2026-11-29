@@ -47,6 +47,10 @@ jobs:
       - name: Cache the Freebuff release binary before isolating its backend
         run: freebuff --version
       - run: ./scripts/Initialize-CiFreebuff.ps1
+      - name: Verify windowless Python PTY worker launches
+        run: |
+          python -m pip install --disable-pip-version-check pywinpty==3.1.2
+          python tests/windows-console-anchor.py
       - name: Build and validate the tagged release
         run: npm run release:build
         env:
