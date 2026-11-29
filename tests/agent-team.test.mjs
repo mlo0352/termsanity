@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { toolingService, until, delay } from "./tooling-helper.mjs";
 import { requireGuiIsolation } from "./gui-isolation.mjs";
 requireGuiIsolation();
@@ -202,5 +203,32 @@ test(
       await readFile(join(dir, "hosts", a.id + ".json"), "utf8"),
     );
     assert.equal(config.agentIdentity.id, a.agentId);
+    const legacy = createServer((_req, res) =>
+      res.end(JSON.stringify({ state: "running", epoch: config.epoch })),
+    );
+    await new Promise((r) => legacy.listen(0, "127.0.0.1", r));
+    const path = join(dir, "hosts", a.id + ".json");
+    try {
+      await writeFile(
+        path,
+        JSON.stringify({ ...config, port: legacy.address().port }),
+      );
+      await assert.rejects(
+        rpc("session.newChat", { id: a.id }),
+        /predates the New chat control/,
+      );
+      const retained = await rpc("snapshot");
+      assert.equal(
+        retained.agents.find((v) => v.id === a.agentId).nativeSessionId,
+        old,
+      );
+      assert.equal(
+        retained.sessions.find((v) => v.id === a.id).conversation.nativeId,
+        old,
+      );
+    } finally {
+      await writeFile(path, JSON.stringify(config));
+      await new Promise((r) => legacy.close(r));
+    }
   },
 );

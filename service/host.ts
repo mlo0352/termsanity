@@ -382,7 +382,7 @@ export async function runHost(dir: string, id: string) {
             "Starting a chat in this running provider has not been verified",
           );
         term.write(config.launch === "claude" ? "/clear\r" : "/new\r");
-        res.end(JSON.stringify({ ok: true }));
+        res.end(JSON.stringify({ ok: true, operation: "chat.new", epoch }));
         return;
       }
       if (url.pathname === "/delivery") {

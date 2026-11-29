@@ -691,7 +691,7 @@ export async function runCoordinator(dir: string) {
     if (
       s.newConversation &&
       (nativeId === s.newConversation.previousId ||
-        (data.at && Date.parse(data.at) <= Date.parse(s.newConversation.at)))
+        (data.at && Date.parse(data.at) < Date.parse(s.newConversation.at)))
     )
       return;
     const conversationCount = store
@@ -3080,7 +3080,12 @@ export async function runCoordinator(dir: string) {
             },
           );
           const result = (await response.json()) as any;
-          if (!response.ok) {
+          if (
+            !response.ok ||
+            result.ok !== true ||
+            result.operation !== "chat.new" ||
+            result.epoch !== host.epoch
+          ) {
             store.put("agent", a);
             setSession({
               ...store.get<Session>("session", sid),
@@ -3091,7 +3096,8 @@ export async function runCoordinator(dir: string) {
               conversationNotice: s.conversationNotice,
             });
             throw new Error(
-              result.error || "The CLI did not accept a new chat",
+              result.error ||
+                "This terminal host predates the New chat control. Finish this turn, then stop and resume this instance to update its host. Its saved chat was kept.",
             );
           }
           event(
