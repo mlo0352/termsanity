@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { requireGuiIsolation } from "./gui-isolation.mjs";
 import { toolingService, until } from "./tooling-helper.mjs";
+import xterm from "@xterm/headless";
 
 // The installed, unmodified Freebuff TUI talks only to a synthetic loopback
 // account/model. This proves terminal paste/submission/response, not inference
@@ -178,6 +179,7 @@ test(
       cliAutomation: true,
     });
     let task;
+    let passed = false;
     const snapshot = async () => {
       const snap = await s.rpc("snapshot");
       return {
@@ -228,14 +230,17 @@ test(
       console.log(
         "Actual Freebuff TUI + automatic paste + Enter + streamed loopback reply + completed task verified.",
       );
+      passed = true;
     } finally {
+      const state = await snapshot();
+      const output = await s.rpc("session.output", { id: session.id });
       await writeFile(
         join(dir, "verification.json"),
         JSON.stringify(
           {
             scope:
               "real Freebuff TUI; synthetic loopback account/model; no production inference",
-            ...(await snapshot()),
+            ...state,
             requests,
             completions,
           },
@@ -243,10 +248,36 @@ test(
           2,
         ),
       );
-      await writeFile(
-        join(dir, "terminal.json"),
-        JSON.stringify(await s.rpc("session.output", { id: session.id })),
-      );
+      await writeFile(join(dir, "terminal.json"), JSON.stringify(output));
+      if (!passed) {
+        console.log(
+          "Freebuff failure state: " +
+            JSON.stringify({
+              cli: state.session.cli,
+              task: state.task,
+              completions,
+              requests: requests.map((v) => ({
+                method: v.method,
+                path: v.path,
+                tls: v.tls,
+              })),
+            }),
+        );
+        const view = new xterm.Terminal({
+          cols: 100,
+          rows: 30,
+          scrollback: 400,
+          allowProposedApi: true,
+        });
+        await new Promise((r) => view.write(output.data, r));
+        for (let i = 0; i < view.rows; i++)
+          console.log(
+            view.buffer.active
+              .getLine(view.buffer.active.viewportY + i)
+              ?.translateToString(true),
+          );
+        view.dispose();
+      }
       console.log("Freebuff TUI evidence: " + dir);
     }
   },

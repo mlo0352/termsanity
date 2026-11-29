@@ -80,6 +80,9 @@ jobs:
             .test-data/recovery-*/test.log
             .test-data/atomic-json-*/lock.log
             .test-data/ui-real-repaint-*/hosts/*.log
+            .test-data/freebuff-tui-*/verification.json
+            .test-data/freebuff-tui-*/terminal.json
+            .test-data/freebuff-tui-*/hosts/*.log
           retention-days: 7
 
   publish:
