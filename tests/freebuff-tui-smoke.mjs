@@ -295,6 +295,7 @@ test(
         cols: 100,
         rows: 30,
         scrollback: 1000,
+        allowProposedApi: true,
       });
       await new Promise((resolve) =>
         terminal.write(restored.data.slice(restored.currentStart), resolve),
