@@ -2443,11 +2443,13 @@ function Dialog(props: DialogProps) {
         "This shell is not available. Open Setup & checks or choose another shell.",
       );
     const customArgs =
-      profile === "custom" ||
-      profile === "ssh" ||
-      (kind === "agent" && provider === "generic")
-        ? parseCommandArguments(args)
-        : [];
+      kind === "agent"
+        ? provider === "generic" && !localProfileId
+          ? parseCommandArguments(args)
+          : []
+        : profile === "custom" || profile === "ssh"
+          ? parseCommandArguments(args)
+          : [];
     const resume =
       canResume && resumeExisting ? resumeChoice.nativeId : undefined;
     if (canResume && resumeExisting && !resume)
@@ -3960,7 +3962,12 @@ function Dialog(props: DialogProps) {
                   (kind === "terminal" &&
                     profile !== "custom" &&
                     !profiles.find((p) => p.id === profile)?.available) ||
-                  (profile === "custom" && !exe.trim()) ||
+                  (profile === "custom" &&
+                    !exe.trim() &&
+                    (kind === "terminal" ||
+                      (kind === "agent" &&
+                        provider === "generic" &&
+                        !localProfileId))) ||
                   (kind === "browser" && agentic && !browserAgent)
                 }
                 onClick={() => void act(create)}
